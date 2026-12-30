@@ -47,7 +47,7 @@ async function load() {
         tile(`Back to usual next day (of ${v.switched_n} who switched)`, pct(v.returned_after_switch)), tile('Switched for good', pct(v.switched_for_good)),
         tile('Usual route not listed', v.not_listed)),
       h('h2', 'Why they take their usual route'), bars(Object.entries(REASONS).map(([k, name]) => ({ name, value: v.reasons[k] })), { full: 1, format: pct }))
-        : h('p', 'No completed surveys yet. Share the link with #survey at the end.'),
+        : h('p', 'No completed surveys yet. It is the first step of the study.'),
       h('h2', 'Download'), h('div.links', h('button.btn', { onclick: () => save('trips.csv') }, 'Trips (CSV)'),
         h('button.btn', { onclick: () => save('participants.csv') }, 'Participants (CSV)'), h('button.btn', { onclick: () => save('survey.csv') }, 'Survey (CSV)'), h('button.btn', { onclick: load }, 'Refresh')));
   } catch (e) { sessionStorage.removeItem('adminKey'); login(); toast(e.message); }

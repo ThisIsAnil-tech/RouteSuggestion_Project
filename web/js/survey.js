@@ -23,7 +23,7 @@ function labelPoints(routes) {
 }
 
 /** Questions 1-3 and 4-5 are about the real trip; 6-8 are what-ifs on the same routes, in the same order. */
-export function survey({ show, busy, tripEnds, started, done }) {
+export function survey({ show, busy, tripEnds, vehicle, started, skip, done }) {
   const a = {};
   let ends, routes, spots;
   const head = (n, part) => h('p.muted.small', `Question${typeof n === 'string' ? 's' : ''} ${n} of 8. ${part}`);
@@ -68,7 +68,8 @@ export function survey({ show, busy, tripEnds, started, done }) {
     M.clear();
     const [from, to] = tripEnds();
     step([head('1 and 2', real), h('h1', 'Think of a trip you make often'), h('p.muted', 'To work, college, a friend. A landmark near your home is fine.'),
-      from.el, to.el, h('label.f', 'What do you travel in?'), radios('vehicle', VEHICLES, null, '.two'), h('div.stack', next('Show routes'))],
+      from.el, to.el, h('label.f', 'What do you travel in?'), radios('vehicle', VEHICLES, vehicle, '.two'),
+      h('div.stack', next('Show routes'), h('button.btn.wide', { type: 'button', onclick: skip }, 'I have no such trip in Bengaluru'))],
     () => (!from.point || !to.point) && 'Choose both places from the list or the map.',
     async form => {
       a.vehicle = picked(form, 'vehicle'); ends = [from.point, to.point];
@@ -111,7 +112,7 @@ export function survey({ show, busy, tripEnds, started, done }) {
       ['other', 'By another vehicle']];
     step([head(8, whatIf), h('h1', 'From now on, you travel with family or in a different vehicle. Which route?'),
       h('label.f', 'Which change is most likely for you?'), radios('change', options, null, '.two'),
-      h('label.f', 'And the route you would take from then on'), p.el, note(), next('Finish')],
+      h('label.f', 'And the route you would take from then on'), p.el, note(), next('Go to the guided trips')],
     needRoute(p), async form => { a.change = picked(form, 'change'); a.changed = p.value; await api('survey', a); await done(); });
     p.draw();
   }

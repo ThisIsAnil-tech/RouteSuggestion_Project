@@ -37,10 +37,10 @@ Vehicle, Style = Literal[tuple(VEHICLES)], Literal[tuple(STYLES)]
 
 
 class Join(Schema):
-    mode: Literal["study", "explore", "survey"]
+    mode: Literal["study", "explore"]
     consent: bool = False
-    vehicle: Vehicle | None = None       # not asked in the survey
-    style: Style | None = None
+    vehicle: Vehicle
+    style: Style
 
 
 class Plan(Schema):
@@ -159,7 +159,9 @@ def create_app(data_dir=None, admin_key=None):
                           "trips_seen": m["observations"], "updates": m["updates"],
                           "suppressed": m["suppressed"], "rollbacks": m["rollbacks"]},
                 "trips": len(finished), "tasks_done": sorted(done), "sus_done": bool(u["sus"]),
-                "survey_done": any(s["answers"] for s in store.surveys(u["id"])),
+                # first step of the study: never asked once the guided trips have begun
+                "survey_due": u["mode"] == "study" and not done
+                and not any(s["answers"] for s in store.surveys(u["id"])),
                 "history": [{"action": t["action"], "outcome": t["drive_outcome"]} for t in finished[-12:]]}
 
     @app.get("/api/config")
@@ -179,15 +181,9 @@ def create_app(data_dir=None, admin_key=None):
 
     @app.post("/api/join")
     def join(j: Join):
-        if j.mode != "explore" and not j.consent:
+        if j.mode == "study" and not j.consent:
             raise HTTPException(400, "Consent is needed to take part in the study.")
-        if j.mode == "survey":
-            info = {}
-        elif j.vehicle and j.style:
-            info = {"vehicle": j.vehicle, "style": j.style}
-        else:
-            raise HTTPException(422, "Choose what you drive and which routes you prefer.")
-        token, code = store.add_user(j.mode, info, new_user(base))
+        token, code = store.add_user(j.mode, {"vehicle": j.vehicle, "style": j.style}, new_user(base))
         return {"token": token, "code": code}
 
     @app.get("/api/me")
@@ -210,8 +206,8 @@ def create_app(data_dir=None, admin_key=None):
         return {"deleted": True}
 
     def surveying(u: Me):
-        if u["mode"] != "survey":
-            raise HTTPException(403, "Join the survey first.")
+        if u["mode"] != "study":
+            raise HTTPException(403, "The survey is part of the study.")
         return u
 
     Respondent = Annotated[dict, Depends(surveying)]
@@ -243,8 +239,6 @@ def create_app(data_dir=None, admin_key=None):
 
     @app.post("/api/plan")
     def plan(p: Plan, u: Me):
-        if u["mode"] == "survey":
-            raise HTTPException(403, "Trips are not part of the survey.")
         task = next((s for s in SCENARIOS if s["id"] == p.task), None)
         if p.task and not task:
             raise HTTPException(400, "Unknown task.")

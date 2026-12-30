@@ -136,7 +136,7 @@ ANSWERS = dict(vehicle="car", usual=1, frequency="most_days", time="evening", re
 
 
 def start_survey(c):
-    h = {"X-Token": c.post("/api/join", json=dict(mode="survey", consent=True)).json()["token"]}
+    h = join(c)
     return h, c.post("/api/survey/routes", headers=h, json=dict(origin=A, dest=B))
 
 
@@ -147,7 +147,7 @@ def test_survey_flow(client):
     assert len(routes) == 4 and [x["id"] for x in routes] == [0, 1, 2, 3]
     assert all(x["minutes"]["evening"] > x["minutes"]["night"] for x in routes)
     assert c.post("/api/survey", headers=h, json=ANSWERS).status_code == 200
-    assert c.get("/api/me", headers=h).json()["survey_done"]
+    assert not c.get("/api/me", headers=h).json()["survey_due"]
     # one survey per person, and a finished one cannot be replaced
     assert c.post("/api/survey", headers=h, json=ANSWERS).status_code == 409
     assert c.post("/api/survey/routes", headers=h, json=dict(origin=A, dest=B)).status_code == 409
@@ -159,7 +159,7 @@ def test_survey_flow(client):
                                             "next_day": "other", "stress": 2})
     start_survey(c)                                             # never finishes: not counted
     s = c.get("/api/admin/summary", headers=admin).json()
-    assert s["participants"] == 0 and s["explorers"] == 0       # kept apart from the 12-trip study
+    assert s["participants"] == 3 and s["trips"] == 0           # same people as the guided trips
     v = s["survey"]
     assert (v["n"], v["not_listed"], v["switched_when_late"], v["late_stress"]) == (2, 1, .5, 3)
     assert (v["switched_n"], v["returned_after_switch"], v["switched_for_good"]) == (1, 1, .5)
@@ -172,14 +172,23 @@ def test_survey_flow(client):
 
 def test_survey_rejects_bad_input(client):
     c = client
-    assert c.post("/api/join", json=dict(mode="survey")).status_code == 400
-    assert c.post("/api/join", json=dict(mode="explore")).status_code == 422
-    assert c.post("/api/survey/routes", headers=join(c), json=dict(origin=A, dest=B)).status_code == 403
+    assert c.post("/api/survey/routes", headers=join(c, "explore"), json=dict(origin=A, dest=B)).status_code == 403
     h, _ = start_survey(c)
-    assert c.post("/api/plan", headers=h, json=dict(origin=A, dest=B, hour=9)).status_code == 403
     for bad in (dict(reasons=[]), dict(reasons=["faster", "shorter", "safer", "familiar"]),
                 dict(reasons=["faster", "faster"]), dict(late=4), dict(stress=6), dict(change="car")):
         assert c.post("/api/survey", headers=h, json={**ANSWERS, **bad}).status_code == 422, bad
+
+
+def test_survey_comes_first_and_can_be_skipped(client):
+    c, h = client, join(client)
+    due = lambda: c.get("/api/me", headers=h).json()["survey_due"]
+    assert due()
+    s = c.get("/api/config").json()["scenarios"][0]
+    p = c.post("/api/plan", headers=h, json=dict(origin=s["from"][1:], dest=s["to"][1:], hour=9, task=s["id"])).json()
+    c.post(f"/api/trips/{p['trip']}/start", headers=h, json=dict(route=0))
+    assert due()
+    c.post(f"/api/trips/{p['trip']}/finish", headers=h, json=dict(completed=True, followed_share=1))
+    assert not due()                                            # not asked once trips have begun
 
 
 def test_access_rules(client):

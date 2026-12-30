@@ -30,8 +30,7 @@ All data goes to `data/study.db` on your computer. **Back that file up.** Free c
 
 ## What friends do
 
-- **Answer the survey:** 8 questions about one trip they really make, described below. Share the link with `/#survey` at the end to open on it.
-- **Join the study:** 12 guided trips, a 3-question rating after each, then the 10-question System Usability Scale.
+- **Join the study:** 8 questions about one trip they really make (described below), then 12 guided trips, a 3-question rating after each, then the 10-question System Usability Scale.
 - **Just try it:** any trip, always adaptive, with explanations. Not counted in the results.
 
 In the study, each trip is randomly given one of four conditions, balanced in blocks of four per person: fastest-first or adaptive ranking, with or without an explanation. Participants are not told which. Do not tell them either.
@@ -46,7 +45,7 @@ In the study, each trip is randomly given one of four conditions, balanced in bl
 | 7. "Next day, a normal day. Which route?" | Whether they return to normal |
 | 8. "From now on, you travel with family or in a different vehicle. Which route?" | Lasting change |
 
-Routes are in random order, which stays the same for all questions, with nothing recommended or pre-selected. Travel times appear only from question 6, once the time of day is known. Question 8 also asks which change the person has in mind, because "family" and "new vehicle" may lead to different routes. Results are on the researcher page and in `survey.csv`, separate from the 12-trip study. They do not train the model, and `research.analyze_study` does not cover them yet.
+Routes are in random order, which stays the same for all questions, with nothing recommended or pre-selected. Travel times appear only from question 6, once the time of day is known. Question 8 also asks which change the person has in mind, because "family" and "new vehicle" may lead to different routes. The survey comes before the guided trips, so those trips cannot influence its answers. People with no such trip in Bengaluru can skip it, and it is not offered once a guided trip is finished. Results are on the researcher page and in `survey.csv`; the participant code links them to `trips.csv`. They do not train the model, and `research.analyze_study` does not cover them yet.
 
 ## Get results for the paper
 
