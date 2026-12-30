@@ -131,6 +131,57 @@ def test_stressed_trip_is_not_learned_and_affects_next_plan(client):
     assert "driving stress" in p["routes"][0]["explanation"]["text"]
 
 
+ANSWERS = dict(vehicle="car", usual=1, frequency="most_days", time="evening", reasons=["faster", "familiar"],
+               late=0, stress=4, next_day=1, change="family", changed="other")
+
+
+def start_survey(c):
+    h = {"X-Token": c.post("/api/join", json=dict(mode="survey", consent=True)).json()["token"]}
+    return h, c.post("/api/survey/routes", headers=h, json=dict(origin=A, dest=B))
+
+
+def test_survey_flow(client):
+    c, admin = client, {"X-Admin-Key": "key"}
+    h, r = start_survey(c)
+    routes = r.json()["routes"]
+    assert len(routes) == 4 and [x["id"] for x in routes] == [0, 1, 2, 3]
+    assert all(x["minutes"]["evening"] > x["minutes"]["night"] for x in routes)
+    assert c.post("/api/survey", headers=h, json=ANSWERS).status_code == 200
+    assert c.get("/api/me", headers=h).json()["survey_done"]
+    # one survey per person, and a finished one cannot be replaced
+    assert c.post("/api/survey", headers=h, json=ANSWERS).status_code == 409
+    assert c.post("/api/survey/routes", headers=h, json=dict(origin=A, dest=B)).status_code == 409
+    dump = str(c.get("/api/me/export", headers=h).json())
+    assert "77.69" not in dump and not any(v in dump for x in routes for v in x["via"])
+
+    h2, _ = start_survey(c)                                     # never switches
+    c.post("/api/survey", headers=h2, json={**ANSWERS, "usual": "other", "late": "other",
+                                            "next_day": "other", "stress": 2})
+    start_survey(c)                                             # never finishes: not counted
+    s = c.get("/api/admin/summary", headers=admin).json()
+    assert s["participants"] == 0 and s["explorers"] == 0       # kept apart from the 12-trip study
+    v = s["survey"]
+    assert (v["n"], v["not_listed"], v["switched_when_late"], v["late_stress"]) == (2, 1, .5, 3)
+    assert (v["switched_n"], v["returned_after_switch"], v["switched_for_good"]) == (1, 1, .5)
+    lines = c.get("/api/admin/survey.csv", headers=admin).text.strip().splitlines()
+    row = dict(zip(lines[0].split(","), lines[1].split(",")))
+    assert len(lines) == 3 and (row["usual_route"], row["late_route"], row["changed_route"]) == ("2", "1", "other")
+    assert c.delete("/api/me", headers=h).status_code == 200
+    assert c.get("/api/admin/summary", headers=admin).json()["survey"]["n"] == 1
+
+
+def test_survey_rejects_bad_input(client):
+    c = client
+    assert c.post("/api/join", json=dict(mode="survey")).status_code == 400
+    assert c.post("/api/join", json=dict(mode="explore")).status_code == 422
+    assert c.post("/api/survey/routes", headers=join(c), json=dict(origin=A, dest=B)).status_code == 403
+    h, _ = start_survey(c)
+    assert c.post("/api/plan", headers=h, json=dict(origin=A, dest=B, hour=9)).status_code == 403
+    for bad in (dict(reasons=[]), dict(reasons=["faster", "shorter", "safer", "familiar"]),
+                dict(reasons=["faster", "faster"]), dict(late=4), dict(stress=6), dict(change="car")):
+        assert c.post("/api/survey", headers=h, json={**ANSWERS, **bad}).status_code == 422, bad
+
+
 def test_access_rules(client):
     c, h1, h2 = client, join(client), join(client)
     p = c.post("/api/plan", headers=h1, json=dict(origin=A, dest=B, hour=9)).json()

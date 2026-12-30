@@ -25,7 +25,7 @@ export function clear() { layers.forEach(l => l.remove()); layers = []; }
 const add = l => { layers.push(l.addTo(map)); return l; };
 
 export function pin(p, text, cls = '') {
-  const size = cls === 'car' ? 22 : 28;
+  const size = ['car', 'num'].includes(cls) ? 22 : 28;
   return add(L.marker(p, { keyboard: false, icon: L.divIcon({ className: '', html: `<div class="pin ${cls}">${text}</div>`, iconSize: [size, size], iconAnchor: [size / 2, size / 2] }) }));
 }
 export function line(pts, chosen, onclick) {

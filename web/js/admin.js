@@ -7,6 +7,8 @@ const get = async path => {
   return r;
 };
 const pct = v => v == null ? 'n/a' : Math.round(v * 100) + '%', num = v => v == null ? 'n/a' : v.toFixed(2);
+const REASONS = { faster: 'Faster', shorter: 'Shorter', less_traffic: 'Less traffic', better_road: 'Better road', safer: 'Safer',
+  fewer_signals: 'Fewer signals', no_toll: 'No toll', familiar: 'Familiar', other: 'Other' };
 const tile = (label, value) => h('div.tile', h('div.muted.small', label), h('div.big', String(value)));
 
 function login() {
@@ -27,6 +29,7 @@ async function load() {
     const s = await (await get('summary')).json();
     sessionStorage.setItem('adminKey', key);
     const label = c => `${c.ranking === 'fastest' ? 'Fastest first' : 'Adaptive'}, ${c.explained ? 'explained' : 'no explanation'}`;
+    const v = s.survey;
     $('#out').replaceChildren(
       h('div.tiles', tile('Joined', s.participants), tile('Took a trip', s.active), tile('Finished trips', s.trips),
         tile('Trips with stress', s.stressed_trips), tile(`Usability (SUS, n=${s.sus_n})`, s.sus_mean == null ? 'n/a' : s.sus_mean.toFixed(1))),
@@ -39,8 +42,14 @@ async function load() {
         bars([['Fastest route', 'fastest'], ['No learning', 'no_learning'], ['Adaptive', 'adaptive']].map(([name, k]) => ({ name, value: s.agreement[k] ?? 0 })), { full: 1, format: pct }),
         h('p.muted.small', 'These are running averages. For significance tests and paper tables, run the study analysis script.')].flat()
         .reduce((a, b) => (a.append(b), a), h('div')) : h('p', 'No finished study trips yet. Share the link to get started.'),
+      h('h2', 'Real-trip survey'),
+      v.n ? h('div', h('div.tiles', tile('Completed', v.n), tile('Switched when late', pct(v.switched_when_late)), tile('Stress when late (1 to 5)', num(v.late_stress)),
+        tile(`Back to usual next day (of ${v.switched_n} who switched)`, pct(v.returned_after_switch)), tile('Switched for good', pct(v.switched_for_good)),
+        tile('Usual route not listed', v.not_listed)),
+      h('h2', 'Why they take their usual route'), bars(Object.entries(REASONS).map(([k, name]) => ({ name, value: v.reasons[k] })), { full: 1, format: pct }))
+        : h('p', 'No completed surveys yet. Share the link with #survey at the end.'),
       h('h2', 'Download'), h('div.links', h('button.btn', { onclick: () => save('trips.csv') }, 'Trips (CSV)'),
-        h('button.btn', { onclick: () => save('participants.csv') }, 'Participants (CSV)'), h('button.btn', { onclick: load }, 'Refresh')));
+        h('button.btn', { onclick: () => save('participants.csv') }, 'Participants (CSV)'), h('button.btn', { onclick: () => save('survey.csv') }, 'Survey (CSV)'), h('button.btn', { onclick: load }, 'Refresh')));
   } catch (e) { sessionStorage.removeItem('adminKey'); login(); toast(e.message); }
 }
 key ? load() : login();

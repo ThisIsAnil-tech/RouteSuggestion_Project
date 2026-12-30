@@ -64,4 +64,4 @@ def summary(users, trips):
             "trips": len(rows), "stressed_trips": sum(x["stressed"] for x in rows),
             "cells": cells, "actions": actions, "sus_n": len(sus), "sus_mean": _mean(sus),
             "agreement": {p: _mean([x[f"hit_{p}"] for x in rows]) for p in POLICIES},
-            "explorers": len(users) - len(study)}
+            "explorers": sum(u["mode"] == "explore" for u in users)}

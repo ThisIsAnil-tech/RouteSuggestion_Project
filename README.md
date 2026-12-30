@@ -30,10 +30,23 @@ All data goes to `data/study.db` on your computer. **Back that file up.** Free c
 
 ## What friends do
 
+- **Answer the survey:** 8 questions about one trip they really make, described below. Share the link with `/#survey` at the end to open on it.
 - **Join the study:** 12 guided trips, a 3-question rating after each, then the 10-question System Usability Scale.
 - **Just try it:** any trip, always adaptive, with explanations. Not counted in the results.
 
 In the study, each trip is randomly given one of four conditions, balanced in blocks of four per person: fastest-first or adaptive ranking, with or without an explanation. Participants are not told which. Do not tell them either.
+
+### The real-trip survey
+
+| Question | What it measures |
+|---|---|
+| 1-3. From, to, vehicle, usual route (3 or 4 shown, or "My route is not here") | The baseline choice |
+| 4-5. How often, what time, and up to 3 reasons | Habit and stated reasons |
+| 6. "You are 15 minutes late. Which route now?" plus stress, 1 to 5 | Temporary change |
+| 7. "Next day, a normal day. Which route?" | Whether they return to normal |
+| 8. "From now on, you travel with family or in a different vehicle. Which route?" | Lasting change |
+
+Routes are in random order, which stays the same for all questions, with nothing recommended or pre-selected. Travel times appear only from question 6, once the time of day is known. Question 8 also asks which change the person has in mind, because "family" and "new vehicle" may lead to different routes. Results are on the researcher page and in `survey.csv`, separate from the 12-trip study. They do not train the model, and `research.analyze_study` does not cover them yet.
 
 ## Get results for the paper
 
@@ -87,12 +100,13 @@ What this supports, and what it does not:
 - **Not on-device yet.** The engines run on the Python server. They need no cloud service and are small (17 KB base model, under 1 KB per user), but do not claim that friends' data stayed on their own devices.
 - Travel times are modelled from road class and hour. There is no live traffic, and turn restrictions are not included.
 - Stress is a behavioural rule. It has not been checked against heart rate, a questionnaire or any other measure. Task T7 asks people to press Recalculate, so it only shows that detection works; the analysis excludes it.
+- The survey asks what people think they would do, not what they did. Its routes and times are the same for every vehicle: roads closed to bikes or autos are not excluded. Occasionally only 2 distinct routes exist.
 - Study trips are simulated drives. GPS driving exists in "Just try it" but has not been road-tested.
 - The local user model is not encrypted, and the federated, voice and CAN-bus embodiments are not built.
 
 ## Data and privacy
 
-Stored under a random code: vehicle, stated preference, route features, choices, ratings. Not stored: names, IP addresses, coordinates, place names of free trips. Guided trips store only the task number. GPS fixes stay in the browser, except the current position sent when asking for a new route, which is used once and not saved. Participants can download or delete their data in the app.
+Stored under a random code: vehicle, stated preference, route features, choices, ratings. Not stored: names, IP addresses, coordinates, place names of free trips. Guided trips store only the task number. The survey stores the answers and the length, times, turns and road types of the routes shown, not road names. GPS fixes stay in the browser, except the current position sent when asking for a new route, which is used once and not saved. Participants can download or delete their data in the app.
 
 If a friend's map background loads, their browser fetches it from OpenStreetMap, which sees their IP address and the area viewed. Without it, the app draws its own road map.
 

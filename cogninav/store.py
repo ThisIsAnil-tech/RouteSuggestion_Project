@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS trips(id INTEGER PRIMARY KEY, user INTEGER REFERENCES
   created REAL, status TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS events(user INTEGER REFERENCES users(id) ON DELETE CASCADE,
   trip INTEGER, kind TEXT, t REAL);
+CREATE TABLE IF NOT EXISTS surveys(user INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  created REAL, routes TEXT, answers TEXT);
 CREATE INDEX IF NOT EXISTS ev ON events(user, t);
 CREATE INDEX IF NOT EXISTS tr ON trips(user);
 """
@@ -91,6 +93,22 @@ class Store:
     def set_trip(self, trip):
         d = {k: v for k, v in trip.items() if k not in ("id", "user", "created", "status")}
         self.run("UPDATE trips SET status=?, data=? WHERE id=?", trip["status"], json.dumps(d), trip["id"])
+
+    def surveys(self, uid=None):
+        q = "SELECT * FROM surveys" + (" WHERE user=?" if uid else "") + " ORDER BY user"
+        return [dict(user=r["user"], created=r["created"], routes=json.loads(r["routes"]),
+                     answers=json.loads(r["answers"]) if r["answers"] else None)
+                for r in self.rows(q, *([uid] if uid else []))]
+
+    def open_survey(self, uid, routes):
+        """Start or restart a survey. A completed one is never replaced."""
+        return self.run("INSERT INTO surveys VALUES(?,?,?,NULL) ON CONFLICT(user) DO UPDATE SET "
+                        "created=excluded.created, routes=excluded.routes WHERE answers IS NULL",
+                        uid, time.time(), json.dumps(routes)).rowcount > 0
+
+    def finish_survey(self, uid, answers):
+        return self.run("UPDATE surveys SET answers=? WHERE user=? AND answers IS NULL",
+                        json.dumps(answers), uid).rowcount > 0
 
     def add_event(self, uid, tid, kind):
         self.run("INSERT INTO events VALUES(?,?,?,?)", uid, tid, kind, time.time())

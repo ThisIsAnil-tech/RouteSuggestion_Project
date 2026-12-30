@@ -117,8 +117,8 @@ class RoadMap:
                 "arterial": float(L[self.is_art[edges]].sum() / L.sum()),
                 "delay_min": max(0.0, (t - free) / 60), "via": main}
 
-    def candidates(self, origin, dest, hour=12, weekend=False, weather="clear"):
-        """Distinct routes between two (lat, lon) points, fastest first."""
+    def candidates(self, origin, dest, hour=12, weekend=False, weather="clear", n=cfg.N_CANDIDATES):
+        """Up to n distinct routes between two (lat, lon) points, fastest first."""
         a, b = self.nearest(*origin), self.nearest(*dest)
         if a == b or np.hypot(*((self.node[a] - self.node[b]) * self.scale)) < 300:
             raise NoRoute("Start and destination are too close together.")
@@ -141,11 +141,11 @@ class RoadMap:
             kept.append(edges)
 
         for cost in profiles:
-            if len(kept) < cfg.N_CANDIDATES:
+            if len(kept) < n:
                 consider(self._path(a, b, cost))
         penal = t.copy()
         for _ in range(4):                     # still short: push away from used roads
-            if len(kept) >= cfg.N_CANDIDATES:
+            if len(kept) >= n:
                 break
             penal[np.concatenate(kept)] *= 1.5
             consider(self._path(a, b, penal))

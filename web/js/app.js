@@ -1,6 +1,7 @@
 import { $, api, bars, h, likert, mins, picked, radios, saved, toast } from './util.js';
 import * as M from './map.js';
 import { Drive } from './drive.js';
+import { survey } from './survey.js';
 
 const VEHICLES = [['car', 'Car'], ['two_wheeler', 'Two-wheeler'], ['large', 'SUV or van']];
 const STYLES = [['fastest', 'Quickest'], ['highway', 'Highways'], ['main_roads', 'Main roads'],
@@ -20,7 +21,7 @@ const ACTIONS = {
   rate_limited: 'Many trips in the last hour, so learning is paused for now.' };
 
 let conf, me, drive = null;
-const study = () => me?.mode === 'study';
+const study = () => me?.mode === 'study', surveying = () => me?.mode === 'survey';
 const nextTask = () => conf.scenarios.find(s => !me.tasks_done.includes(s.id));
 
 function show(...kids) {
@@ -28,7 +29,7 @@ function show(...kids) {
   $('#panel').scrollTop = 0; scrollTo(0, 0);
 }
 function nav(current) {
-  const items = me && !drive ? [['Trip', home], [study() && nextTask() ? 'My data' : 'What it learned', profile]] : [];
+  const items = me && !drive && current !== null ? [[surveying() ? 'Survey' : 'Trip', home], [surveying() || study() && nextTask() ? 'My data' : 'What it learned', profile]] : [];
   $('#nav').replaceChildren(...items.map(([t, fn], i) => h('button', { type: 'button', onclick: fn, 'aria-current': String(i === current) }, t)));
 }
 /** Run an async action with its button disabled; show errors instead of failing silently. */
@@ -42,36 +43,49 @@ async function busy(btn, fn) {
 
 function join() {
   nav(); M.clear();
-  const consent = h('div.note', h('strong', 'Before you take part'),
-    h('ul',
+  const terms = {
+    survey: [
+      h('li', 'You will answer 8 short questions about one trip you really make.'),
+      h('li', 'We save your answers, plus the length, estimated time and road types of the routes shown, under a random code. We do not ask for your name.'),
+      h('li', 'Start and end points are used to find routes and are not saved. Neither are road names. A landmark near your home is fine.')],
+    study: [
       h('li', 'You will do 12 short pretend trips on this map, about 20 to 30 minutes in total. No real driving.'),
       h('li', 'We save your answers above, the routes you pick, how you follow them, and your ratings, under a random code. We do not ask for your name.'),
-      h('li', 'Start and end points are used to find routes and are not saved.'),
+      h('li', 'Start and end points are used to find routes and are not saved.')] };
+  const list = h('ul'), consent = h('div.note', h('strong', 'Before you take part'), list,
+    h('ul',
       h('li', 'Taking part is voluntary. You can stop at any time and delete everything under "My data".'),
       h('li', 'Anonymous results may be published in a research paper.')),
     h('label.check', h('input', { type: 'checkbox', name: 'consent' }), h('span', 'I am 18 or older, I have read this, and I agree to take part.')));
+  const about = h('div', h('label.f', 'What do you usually drive?'), radios('vehicle', VEHICLES, null, '.three'),
+    h('label.f', 'Which routes do you usually prefer?'), radios('style', STYLES, null, '.two'));
+  const sync = () => {
+    const mode = picked(form, 'mode');
+    consent.hidden = mode === 'explore'; list.replaceChildren(...terms[mode] || []);
+    about.hidden = mode === 'survey'; about.querySelectorAll('input').forEach(i => { i.disabled = about.hidden; });
+  };
   const form = h('form', { onsubmit: e => {
     e.preventDefault();
     const mode = picked(form, 'mode');
-    if (mode === 'study' && !form.consent.checked) return toast('Tick the consent box to take part, or choose "Just try it".');
+    if (mode !== 'explore' && !form.consent.checked) return toast('Tick the consent box to take part, or choose "Just try it".');
     busy($('.main', form), async () => {
       const r = await api('join', { mode, consent: form.consent.checked, vehicle: picked(form, 'vehicle'), style: picked(form, 'style') });
       saved.token = r.token; me = await api('me'); home();
     });
-  }, onchange: () => { consent.hidden = picked(form, 'mode') !== 'study'; } },
+  }, onchange: sync },
     h('h1', 'Navigation that learns how you like to drive'),
     h('p.muted', 'Compare real Bengaluru routes, pick the one you would take, and see how the suggestions adapt.'),
     h('label.f', 'What would you like to do?'),
-    radios('mode', [['study', 'Join the study', '12 guided trips'], ['explore', 'Just try it', 'Any trip you like']], 'study', '.two'),
-    h('label.f', 'What do you usually drive?'), radios('vehicle', VEHICLES, null, '.three'),
-    h('label.f', 'Which routes do you usually prefer?'), radios('style', STYLES, null, '.two'),
-    consent, h('button.btn.main.wide', { type: 'submit' }, 'Start'));
-  show(form);
+    radios('mode', [['survey', 'Answer the survey', '8 questions about a trip you really make'], ['study', 'Join the study', '12 guided trips'],
+      ['explore', 'Just try it', 'Any trip you like']], location.hash === '#survey' ? 'survey' : 'study'),
+    about, consent, h('button.btn.main.wide', { type: 'submit' }, 'Start'));
+  sync(); show(form);
 }
 
 function home() {
   if (drive) return;
   nav(0); M.clear();
+  if (surveying()) return me.survey_done ? thanks() : survey({ show, busy, tripEnds, started: () => nav(null), done: async () => { me = await api('me'); home(); } });
   if (!study()) return ownTrip();
   const t = nextTask(), n = me.tasks_done.length;
   if (!t) return me.sus_done ? finished() : susForm();
@@ -110,13 +124,19 @@ function placeBox(label, pinText, onset) {
   return box;
 }
 
-function ownTrip() {
+/** Linked From and To boxes that keep the map in step. */
+function tripEnds() {
   const redraw = () => {
     M.clear(); const p = [from.point, to.point];
     if (p[0]) M.pin(p[0], 'A'); if (p[1]) M.pin(p[1], 'B', 'b');
     if (p.some(Boolean)) M.fit(p.filter(Boolean).length === 2 ? p : [p.find(Boolean), p.find(Boolean)].map((q, i) => [q[0] + (i ? .01 : -.01), q[1] + (i ? .01 : -.01)]));
   };
-  const from = placeBox('From', 'A', redraw), to = placeBox('To', 'B', redraw), now = new Date();
+  const from = placeBox('From', 'A', redraw), to = placeBox('To', 'B', redraw);
+  return [from, to];
+}
+
+function ownTrip() {
+  const [from, to] = tripEnds(), now = new Date();
   const hour = h('select', { id: 'hour' }, [...Array(24).keys()].map(i => h('option', { value: i, selected: i === now.getHours() }, `${String(i).padStart(2, '0')}:00`)));
   const day = h('select', { id: 'day' }, h('option', { value: '' }, 'Weekday'), h('option', { value: '1', selected: [0, 6].includes(now.getDay()) }, 'Weekend'));
   const form = h('form', { onsubmit: e => {
@@ -229,6 +249,9 @@ function susForm() {
     h('button.btn.main.wide', { type: 'submit' }, 'Finish'));
   show(form);
 }
+function thanks() {
+  show(h('h1', 'All done. Thank you!'), h('p', `Your answers are saved under code ${me.code}. Keep it if you may want your data removed later.`));
+}
 function finished() {
   show(h('h1', 'All done. Thank you!'), h('p', `Your answers are saved under code ${me.code}. Keep it if you may want your data removed later.`),
     h('button.btn.main.wide', { onclick: profile }, 'See what it learned about you'));
@@ -239,8 +262,9 @@ async function profile() {
   await busy(null, async () => {
     me = await api('me'); nav(1); M.clear();
     const blind = study() && nextTask(), t = me.theta, d = me.drift;
-    show(h('h1', blind ? 'My data' : 'What it learned about you'), h('p.muted', `Your code: ${me.code}`),
-      blind ? h('p', 'You can see what the system learned once you finish the study trips.') : [
+    show(h('h1', blind || surveying() ? 'My data' : 'What it learned about you'), h('p.muted', `Your code: ${me.code}`),
+      surveying() ? h('p', me.survey_done ? 'Your survey answers are saved.' : 'Nothing is saved until you finish the survey, apart from the figures for the routes you were shown.')
+        : blind ? h('p', 'You can see what the system learned once you finish the study trips.') : [
         h('p', !d.trips_seen ? 'Nothing yet. Take a few trips first.' : d.active ? 'Your choices have been drifting from the predictions, so it is adjusting.'
           : 'Your recent choices are in line with the predictions.'),
         h('h2', 'What counts in your suggestions'),
