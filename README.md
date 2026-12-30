@@ -26,14 +26,44 @@ cloudflared tunnel --url http://localhost:8000
 
 Send friends the `https://….trycloudflare.com` link. It works only while both terminals are open, and the link changes each time. Returning friends lose their place if the link changes, so ask them to finish in one sitting.
 
-All data goes to `data/study.db` on your computer. **Back that file up.** Free cloud hosts often wipe local files on restart, which would delete your study.
+By default all data goes to `data/study.db` on your computer. **Back that file up.** Free cloud hosts often wipe local files on restart, which would delete your study.
+
+### Store in MongoDB instead
+
+Set `MONGODB_URL` (and optionally `MONGODB_DB`, default `cogninav`) and the server writes everything to MongoDB rather than SQLite. The researcher board and the analysis scripts work the same either way. Keep the URL out of git; pass it as an environment variable:
+
+```bash
+export MONGODB_URL='mongodb+srv://...'
+python -m cogninav
+```
 
 ## What friends do
 
-- **Join the study:** 12 guided trips, a 3-question rating after each, then the 10-question System Usability Scale.
+- **Join the study:** 8 questions about one trip they really make (described below), then 12 guided trips, a 3-question rating after each, then the 10-question System Usability Scale.
 - **Just try it:** any trip, always adaptive, with explanations. Not counted in the results.
 
 In the study, each trip is randomly given one of four conditions, balanced in blocks of four per person: fastest-first or adaptive ranking, with or without an explanation. Participants are not told which. Do not tell them either.
+
+### The real-trip survey
+
+| Question | What it measures |
+|---|---|
+| 1-3. From, to, vehicle, usual route (3 or 4 shown, or "My route is not here") | The baseline choice |
+| 4-5. How often, what time, and up to 3 reasons | Habit and stated reasons |
+| 6. "You are 15 minutes late. Which route now?" plus stress, 1 to 5 | Temporary change |
+| 7. "Next day, a normal day. Which route?" | Whether they return to normal |
+| 8. "From now on, you travel with family or in a different vehicle. Which route?" | Lasting change |
+
+Routes are in random order, which stays the same for all questions, with nothing recommended or pre-selected. Travel times appear only from question 6, once the time of day is known. Question 8 also asks which change the person has in mind, because "family" and "new vehicle" may lead to different routes. The survey comes before the guided trips, so those trips cannot influence its answers. People with no such trip in Bengaluru can skip it, and it is not offered once a guided trip is finished. Results are on the researcher page and in `survey.csv`; the participant code links them to `trips.csv`. They do not train the model.
+
+`research.analyze_study` writes `survey.json`, `survey_table.tex` and `fig_survey`. It tests four things, Holm-corrected:
+
+- Do more people leave their usual route when late than on the normal next day (exact McNemar)?
+- Do more people leave it after a lasting change than on the normal next day (exact McNemar)?
+- Is the route picked when late quicker than the usual one (Wilcoxon signed-rank)? People whose usual or late route was not listed are left out, because its time is unknown.
+- Do people who switch when late report more stress than those who stay (Mann-Whitney)?
+
+Shares, including how many returned to their usual route, get 95% Wilson intervals. "Family" and "new vehicle" are only described, not compared.
 
 ## Get results for the paper
 
@@ -43,7 +73,7 @@ pip install -r requirements-research.txt
 
 | Command | What it gives | Data |
 |---|---|---|
-| `python -m research.analyze_study` | `results/study/`: tests, LaTeX table, figure | Your friends' real trips |
+| `python -m research.analyze_study` | `results/study/`: tests, LaTeX tables, figures, for the guided trips and the survey | Your friends' real trips |
 | `python -m research.experiment` | `results/simulation/`: ablation, drift curve, latency | **Simulated** drivers, real routes |
 | `python -m research.train_base` | Retrains the base model | Simulated drivers |
 | `python -m pytest tests` | Checks the system | |
@@ -87,12 +117,13 @@ What this supports, and what it does not:
 - **Not on-device yet.** The engines run on the Python server. They need no cloud service and are small (17 KB base model, under 1 KB per user), but do not claim that friends' data stayed on their own devices.
 - Travel times are modelled from road class and hour. There is no live traffic, and turn restrictions are not included.
 - Stress is a behavioural rule. It has not been checked against heart rate, a questionnaire or any other measure. Task T7 asks people to press Recalculate, so it only shows that detection works; the analysis excludes it.
+- The survey asks what people think they would do, not what they did. Its routes and times are the same for every vehicle: roads closed to bikes or autos are not excluded. Occasionally only 2 distinct routes exist.
 - Study trips are simulated drives. GPS driving exists in "Just try it" but has not been road-tested.
 - The local user model is not encrypted, and the federated, voice and CAN-bus embodiments are not built.
 
 ## Data and privacy
 
-Stored under a random code: vehicle, stated preference, route features, choices, ratings. Not stored: names, IP addresses, coordinates, place names of free trips. Guided trips store only the task number. GPS fixes stay in the browser, except the current position sent when asking for a new route, which is used once and not saved. Participants can download or delete their data in the app.
+Stored under a random code: vehicle, stated preference, route features, choices, ratings, and a coarse device model (e.g. "Pixel 7", "iPhone") read from the browser. Not stored: names, IP addresses, the raw User-Agent string, coordinates, place names of free trips. The device model is disclosed on the join screen. Guided trips store only the task number. The survey stores the answers and the length, times, turns and road types of the routes shown, not road names. GPS fixes stay in the browser, except the current position sent when asking for a new route, which is used once and not saved. Participants can download their data in the app.
 
 If a friend's map background loads, their browser fetches it from OpenStreetMap, which sees their IP address and the area viewed. Without it, the app draws its own road map.
 

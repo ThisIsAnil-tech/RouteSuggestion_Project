@@ -17,7 +17,8 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel as Schema, Field
 
-from . import config as cfg
+from . import config as cfg, survey as real_trip
+from .device import device_counts, parse_device
 from .explain import explain, explain_fastest
 from .model import STYLES, URGENCY, VEHICLES, WEATHER, BaseModel
 from .results import flat_trips, summary
@@ -51,6 +52,11 @@ class Plan(Schema):
     urgency: Literal[tuple(URGENCY)] = "normal"
     weather: Literal[tuple(WEATHER)] = "clear"
     task: str | None = None
+
+
+class Ends(Schema):
+    origin: tuple[Lat, Lon]
+    dest: tuple[Lat, Lon]
 
 
 class Start(Schema):
@@ -88,9 +94,14 @@ class Prefs(Schema):
     style: Style
 
 
-def create_app(data_dir=None, admin_key=None):
+def create_app(data_dir=None, admin_key=None, mongo_url=None):
     data_dir = Path(data_dir or os.environ.get("COGNINAV_DATA", ROOT / "data"))
-    store = Store(data_dir / "study.db")
+    mongo_url = mongo_url or os.environ.get("MONGODB_URL")
+    if mongo_url:
+        from .mongo_store import MongoStore
+        store = MongoStore(mongo_url, os.environ.get("MONGODB_DB", "cogninav"))
+    else:
+        store = Store(data_dir / "study.db")
     admin_key = admin_key or os.environ.get("ADMIN_KEY")
     if not admin_key:
         kf = data_dir / "admin_key.txt"
@@ -154,6 +165,9 @@ def create_app(data_dir=None, admin_key=None):
                           "trips_seen": m["observations"], "updates": m["updates"],
                           "suppressed": m["suppressed"], "rollbacks": m["rollbacks"]},
                 "trips": len(finished), "tasks_done": sorted(done), "sus_done": bool(u["sus"]),
+                # first step of the study: never asked once the guided trips have begun
+                "survey_due": u["mode"] == "study" and not done
+                and not any(s["answers"] for s in store.surveys(u["id"])),
                 "history": [{"action": t["action"], "outcome": t["drive_outcome"]} for t in finished[-12:]]}
 
     @app.get("/api/config")
@@ -172,10 +186,11 @@ def create_app(data_dir=None, admin_key=None):
                         headers={"Cache-Control": "public, max-age=86400"})
 
     @app.post("/api/join")
-    def join(j: Join):
+    def join(j: Join, user_agent: Annotated[str | None, Header()] = None):
         if j.mode == "study" and not j.consent:
             raise HTTPException(400, "Consent is needed to take part in the study.")
-        token, code = store.add_user(j.mode, {"vehicle": j.vehicle, "style": j.style}, new_user(base))
+        token, code = store.add_user(j.mode, {"vehicle": j.vehicle, "style": j.style},
+                                     new_user(base), parse_device(user_agent))
         return {"token": token, "code": code}
 
     @app.get("/api/me")
@@ -189,12 +204,45 @@ def create_app(data_dir=None, admin_key=None):
 
     @app.get("/api/me/export")
     def export_me(u: Me):
-        return {**{k: v for k, v in u.items() if k != "id"}, "trips": store.trips(u["id"])}
+        return {**{k: v for k, v in u.items() if k != "id"}, "trips": store.trips(u["id"]),
+                "survey": store.surveys(u["id"])}
 
     @app.delete("/api/me")
     def delete_me(u: Me):
         store.delete_user(u["id"])
         return {"deleted": True}
+
+    def surveying(u: Me):
+        if u["mode"] != "study":
+            raise HTTPException(403, "The survey is part of the study.")
+        return u
+
+    Respondent = Annotated[dict, Depends(surveying)]
+
+    @app.post("/api/survey/routes")
+    def survey_routes(p: Ends, u: Respondent):
+        """Routes for the person's real trip, in random order. Neither the two points nor
+        any road names are stored."""
+        routes = candidates(p.origin, p.dest, cfg.SURVEY_TIMES["morning"], n=cfg.SURVEY_ROUTES)
+        routes = [routes[i] for i in np.random.default_rng().permutation(len(routes))]
+        times = {k: roads.times(h) for k, h in cfg.SURVEY_TIMES.items()}
+        saved = [{**{k: r[k] for k in real_trip.FEATURES},
+                  "minutes": {k: float(t[r["edges"]].sum()) / 60 for k, t in times.items()}} for r in routes]
+        if not store.open_survey(u["id"], saved):
+            raise HTTPException(409, "You have already answered the survey.")
+        return {"routes": [{**s, "id": i, "via": r["via"], "line": roads.geometry(r["edges"]).tolist()}
+                           for i, (s, r) in enumerate(zip(saved, routes))]}
+
+    @app.post("/api/survey")
+    def survey_answers(a: real_trip.Answers, u: Respondent):
+        s = store.surveys(u["id"])
+        if not s:
+            raise HTTPException(409, "Choose your trip first.")
+        if any(r != real_trip.OTHER and r >= len(s[0]["routes"]) for r in (a.usual, a.late, a.next_day, a.changed)):
+            raise HTTPException(400, "Unknown route.")
+        if not store.finish_survey(u["id"], a.model_dump()):
+            raise HTTPException(409, "You have already answered the survey.")
+        return {"ok": True}
 
     @app.post("/api/plan")
     def plan(p: Plan, u: Me):
@@ -317,13 +365,17 @@ def create_app(data_dir=None, admin_key=None):
 
     @app.get("/api/admin/summary", dependencies=[Depends(admin)])
     def admin_summary():
-        return summary(store.users(), store.trips())
+        users = store.users()
+        return {**summary(users, store.trips()), "survey": real_trip.summary(users, store.surveys()),
+                "devices": device_counts(users)}
 
     @app.get("/api/admin/{name}.csv", dependencies=[Depends(admin)])
-    def admin_csv(name: Literal["trips", "participants"]):
+    def admin_csv(name: Literal["trips", "participants", "survey"]):
         users = store.users()
         if name == "trips":
             rows = flat_trips(users, store.trips())
+        elif name == "survey":
+            rows = real_trip.flat(users, store.surveys())
         else:
             rows = [{"participant": u["code"], **u["info"], "updates": u["model"]["updates"],
                      "suppressed": u["model"]["suppressed"], "rollbacks": u["model"]["rollbacks"],

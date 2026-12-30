@@ -6,6 +6,7 @@
 The participant is the unit of analysis: each person's trips are averaged
 first, then conditions are compared within person (two-sided Wilcoxon signed-rank,
 Holm-corrected). The scripted-stress task is left out of the comparisons.
+The real-trip survey is analysed separately, by research/survey_stats.py.
 """
 import argparse
 import json
@@ -52,6 +53,13 @@ def compare(name, pairs):
             "rank_biserial": rb, "p": float(wilcoxon(d).pvalue) if len(nz) else 1.0}
 
 
+def holm(tests):
+    """Add Holm-corrected p-values, in place."""
+    worst, valid = 0, sorted((t for t in tests if "p" in t), key=lambda t: t["p"])
+    for i, t in enumerate(valid):
+        worst = max(worst, min(1, t["p"] * (len(valid) - i))); t["p_holm"] = worst
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", type=Path, default=ROOT / "data" / "study.db")
@@ -61,6 +69,8 @@ def main():
         raise SystemExit(f"No study data at {a.db}")
     store = Store(a.db)
     users = store.users()
+    from .survey_stats import report as survey_report
+    survey_report(users, store.surveys(), a.out)       # does not need finished trips
     rows = flat_trips(users, store.trips())
     n_all = len({r["participant"] for r in rows})
     per = {}
@@ -76,9 +86,7 @@ def main():
     for k in LIKERT:
         tests.append(compare(f"{k.capitalize()}: explained vs not", paired(rows, k, explained)))
         tests.append(compare(f"{k.capitalize()}: adaptive vs fastest-first", paired(rows, k, adaptive)))
-    worst, valid = 0, sorted((t for t in tests if "p" in t), key=lambda t: t["p"])
-    for i, t in enumerate(valid):
-        worst = max(worst, min(1, t["p"] * (len(valid) - i))); t["p_holm"] = worst
+    holm(tests)
 
     agree = {}
     for label, k in (("Fastest route", "hit_fastest"), ("No learning", "hit_no_learning"), ("Adaptive (full)", "hit_adaptive")):

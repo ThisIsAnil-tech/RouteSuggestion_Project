@@ -9,11 +9,13 @@ from pathlib import Path
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, token TEXT UNIQUE, code TEXT UNIQUE,
-  mode TEXT, created REAL, info TEXT, model TEXT, blocks TEXT DEFAULT '[]', sus TEXT);
+  mode TEXT, created REAL, info TEXT, model TEXT, blocks TEXT DEFAULT '[]', sus TEXT, device TEXT);
 CREATE TABLE IF NOT EXISTS trips(id INTEGER PRIMARY KEY, user INTEGER REFERENCES users(id) ON DELETE CASCADE,
   created REAL, status TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS events(user INTEGER REFERENCES users(id) ON DELETE CASCADE,
   trip INTEGER, kind TEXT, t REAL);
+CREATE TABLE IF NOT EXISTS surveys(user INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  created REAL, routes TEXT, answers TEXT);
 CREATE INDEX IF NOT EXISTS ev ON events(user, t);
 CREATE INDEX IF NOT EXISTS tr ON trips(user);
 """
@@ -30,6 +32,9 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.lock = threading.RLock()
         self.db.executescript("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON;" + SCHEMA)
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(users)")}
+        if "device" not in cols:
+            self.db.execute("ALTER TABLE users ADD COLUMN device TEXT")
 
     def run(self, sql, *args):
         with self.lock, self.db:
@@ -39,13 +44,14 @@ class Store:
         with self.lock:
             return self.db.execute(sql, args).fetchall()
 
-    def add_user(self, mode, info, model):
+    def add_user(self, mode, info, model, device=None):
         token = secrets.token_urlsafe(24)
         while True:
             code = "P" + "".join(secrets.choice("23456789ABCDEFGHJKMNPQRSTVWXYZ") for _ in range(5))
             try:
-                self.run("INSERT INTO users(token,code,mode,created,info,model) VALUES(?,?,?,?,?,?)",
-                         _hash(token), code, mode, time.time(), json.dumps(info), json.dumps(model))
+                self.run("INSERT INTO users(token,code,mode,created,info,model,device) VALUES(?,?,?,?,?,?,?)",
+                         _hash(token), code, mode, time.time(), json.dumps(info), json.dumps(model),
+                         json.dumps(device) if device else None)
                 return token, code
             except sqlite3.IntegrityError:
                 continue
@@ -61,7 +67,8 @@ class Store:
     def _user(r):
         return dict(id=r["id"], code=r["code"], mode=r["mode"], created=r["created"],
                     info=json.loads(r["info"]), model=json.loads(r["model"]),
-                    blocks=json.loads(r["blocks"]), sus=json.loads(r["sus"]) if r["sus"] else None)
+                    blocks=json.loads(r["blocks"]), sus=json.loads(r["sus"]) if r["sus"] else None,
+                    device=json.loads(r["device"]) if r["device"] else None)
 
     def users(self):
         return [self._user(r) for r in self.rows("SELECT * FROM users ORDER BY id")]
@@ -91,6 +98,22 @@ class Store:
     def set_trip(self, trip):
         d = {k: v for k, v in trip.items() if k not in ("id", "user", "created", "status")}
         self.run("UPDATE trips SET status=?, data=? WHERE id=?", trip["status"], json.dumps(d), trip["id"])
+
+    def surveys(self, uid=None):
+        q = "SELECT * FROM surveys" + (" WHERE user=?" if uid else "") + " ORDER BY user"
+        return [dict(user=r["user"], created=r["created"], routes=json.loads(r["routes"]),
+                     answers=json.loads(r["answers"]) if r["answers"] else None)
+                for r in self.rows(q, *([uid] if uid else []))]
+
+    def open_survey(self, uid, routes):
+        """Start or restart a survey. A completed one is never replaced."""
+        return self.run("INSERT INTO surveys VALUES(?,?,?,NULL) ON CONFLICT(user) DO UPDATE SET "
+                        "created=excluded.created, routes=excluded.routes WHERE answers IS NULL",
+                        uid, time.time(), json.dumps(routes)).rowcount > 0
+
+    def finish_survey(self, uid, answers):
+        return self.run("UPDATE surveys SET answers=? WHERE user=? AND answers IS NULL",
+                        json.dumps(answers), uid).rowcount > 0
 
     def add_event(self, uid, tid, kind):
         self.run("INSERT INTO events VALUES(?,?,?,?)", uid, tid, kind, time.time())

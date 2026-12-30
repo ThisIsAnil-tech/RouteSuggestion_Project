@@ -1,6 +1,7 @@
 import { $, api, bars, h, likert, mins, picked, radios, saved, toast } from './util.js';
 import * as M from './map.js';
 import { Drive } from './drive.js';
+import { survey } from './survey.js';
 
 const VEHICLES = [['car', 'Car'], ['two_wheeler', 'Two-wheeler'], ['large', 'SUV or van']];
 const STYLES = [['fastest', 'Quickest'], ['highway', 'Highways'], ['main_roads', 'Main roads'],
@@ -19,7 +20,7 @@ const ACTIONS = {
   rolled_back: 'Recent adjustments made suggestions worse, so they were undone.',
   rate_limited: 'Many trips in the last hour, so learning is paused for now.' };
 
-let conf, me, drive = null;
+let conf, me, drive = null, skippedSurvey = false;
 const study = () => me?.mode === 'study';
 const nextTask = () => conf.scenarios.find(s => !me.tasks_done.includes(s.id));
 
@@ -28,7 +29,7 @@ function show(...kids) {
   $('#panel').scrollTop = 0; scrollTo(0, 0);
 }
 function nav(current) {
-  const items = me && !drive ? [['Trip', home], [study() && nextTask() ? 'My data' : 'What it learned', profile]] : [];
+  const items = me && !drive && current !== null ? [['Trip', home], [study() && nextTask() ? 'My data' : 'What it learned', profile]] : [];
   $('#nav').replaceChildren(...items.map(([t, fn], i) => h('button', { type: 'button', onclick: fn, 'aria-current': String(i === current) }, t)));
 }
 /** Run an async action with its button disabled; show errors instead of failing silently. */
@@ -44,10 +45,10 @@ function join() {
   nav(); M.clear();
   const consent = h('div.note', h('strong', 'Before you take part'),
     h('ul',
-      h('li', 'You will do 12 short pretend trips on this map, about 20 to 30 minutes in total. No real driving.'),
-      h('li', 'We save your answers above, the routes you pick, how you follow them, and your ratings, under a random code. We do not ask for your name.'),
-      h('li', 'Start and end points are used to find routes and are not saved.'),
-      h('li', 'Taking part is voluntary. You can stop at any time and delete everything under "My data".'),
+      h('li', 'First, 8 short questions about one trip you really make. Then 12 short pretend trips on this map. About 25 to 35 minutes in total. No real driving.'),
+      h('li', 'We save your answers, the routes you were shown and picked, how you follow them, your ratings, and your phone or computer model, under a random code. We do not ask for your name, and we do not store your IP address.'),
+      h('li', 'Start and end points are used to find routes and are not saved. For your real trip, road names are not saved either.'),
+      h('li', 'Taking part is voluntary. You can stop at any time.'),
       h('li', 'Anonymous results may be published in a research paper.')),
     h('label.check', h('input', { type: 'checkbox', name: 'consent' }), h('span', 'I am 18 or older, I have read this, and I agree to take part.')));
   const form = h('form', { onsubmit: e => {
@@ -62,7 +63,7 @@ function join() {
     h('h1', 'Navigation that learns how you like to drive'),
     h('p.muted', 'Compare real Bengaluru routes, pick the one you would take, and see how the suggestions adapt.'),
     h('label.f', 'What would you like to do?'),
-    radios('mode', [['study', 'Join the study', '12 guided trips'], ['explore', 'Just try it', 'Any trip you like']], 'study', '.two'),
+    radios('mode', [['study', 'Join the study', '8 questions, then 12 guided trips'], ['explore', 'Just try it', 'Any trip you like']], 'study', '.two'),
     h('label.f', 'What do you usually drive?'), radios('vehicle', VEHICLES, null, '.three'),
     h('label.f', 'Which routes do you usually prefer?'), radios('style', STYLES, null, '.two'),
     consent, h('button.btn.main.wide', { type: 'submit' }, 'Start'));
@@ -73,6 +74,9 @@ function home() {
   if (drive) return;
   nav(0); M.clear();
   if (!study()) return ownTrip();
+  if (me.survey_due && !skippedSurvey) return survey({ show, busy, tripEnds, vehicle: me.info.vehicle, started: () => nav(null),
+    skip: () => { skippedSurvey = true; home(); },
+    done: async () => { me = await api('me'); home(); toast('Thank you. Now the 12 guided trips.'); } });
   const t = nextTask(), n = me.tasks_done.length;
   if (!t) return me.sus_done ? finished() : susForm();
   M.pin(t.from.slice(1), 'A'); M.pin(t.to.slice(1), 'B', 'b'); M.fit([t.from.slice(1), t.to.slice(1)]);
@@ -110,13 +114,19 @@ function placeBox(label, pinText, onset) {
   return box;
 }
 
-function ownTrip() {
+/** Linked From and To boxes that keep the map in step. */
+function tripEnds() {
   const redraw = () => {
     M.clear(); const p = [from.point, to.point];
     if (p[0]) M.pin(p[0], 'A'); if (p[1]) M.pin(p[1], 'B', 'b');
     if (p.some(Boolean)) M.fit(p.filter(Boolean).length === 2 ? p : [p.find(Boolean), p.find(Boolean)].map((q, i) => [q[0] + (i ? .01 : -.01), q[1] + (i ? .01 : -.01)]));
   };
-  const from = placeBox('From', 'A', redraw), to = placeBox('To', 'B', redraw), now = new Date();
+  const from = placeBox('From', 'A', redraw), to = placeBox('To', 'B', redraw);
+  return [from, to];
+}
+
+function ownTrip() {
+  const [from, to] = tripEnds(), now = new Date();
   const hour = h('select', { id: 'hour' }, [...Array(24).keys()].map(i => h('option', { value: i, selected: i === now.getHours() }, `${String(i).padStart(2, '0')}:00`)));
   const day = h('select', { id: 'day' }, h('option', { value: '' }, 'Weekday'), h('option', { value: '1', selected: [0, 6].includes(now.getDay()) }, 'Weekend'));
   const form = h('form', { onsubmit: e => {
@@ -230,7 +240,7 @@ function susForm() {
   show(form);
 }
 function finished() {
-  show(h('h1', 'All done. Thank you!'), h('p', `Your answers are saved under code ${me.code}. Keep it if you may want your data removed later.`),
+  show(h('h1', 'All done. Thank you!'), h('p', `Your answers are saved under code ${me.code}.`),
     h('button.btn.main.wide', { onclick: profile }, 'See what it learned about you'));
 }
 
@@ -253,9 +263,7 @@ async function profile() {
       h('h2', 'Your data'),
       h('div.stack', h('button.btn.wide', { onclick: e => busy(e.target, async () => {
         const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(await api('me/export'), null, 1)], { type: 'application/json' })), download: `cogninav-${me.code}.json` });
-        a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }) }, 'Download my data'),
-        h('button.btn.danger.wide', { onclick: e => { if (confirm('Delete everything saved about you? This cannot be undone.'))
-          busy(e.target, async () => { await api('me', null, 'DELETE'); saved.token = null; me = null; join(); toast('Your data was deleted.'); }); } }, 'Delete my data')));
+        a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }) }, 'Download my data')));
   });
 }
 

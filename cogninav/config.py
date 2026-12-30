@@ -19,6 +19,10 @@ N_CANDIDATES = 3
 MAX_OVERLAP = 0.75                        # routes sharing more length are duplicates
 MAX_DETOUR = 1.7                          # drop routes slower than this x fastest
 
+# --- Real-trip survey ---------------------------------------------------------
+SURVEY_ROUTES = 4                         # up to this many routes are offered
+SURVEY_TIMES = {"early": 6, "morning": 9, "day": 14, "evening": 18, "night": 22}  # hour modelled
+
 # --- Fusion and confidence (205, 206) -----------------------------------------
 ALPHA, BETA, GAMMA = 0.70, 0.15, 0.15     # C = a*S + b*A + g*M
 CERTAINTY_SCALE = 0.03                    # M = exp(-ensemble std / scale)
