@@ -191,6 +191,39 @@ def test_survey_comes_first_and_can_be_skipped(client):
     assert not due()                                            # not asked once trips have begun
 
 
+def survey_rows(n_late, n_same):
+    """n_late people switch only when late (to a route 10 min quicker); n_same never switch."""
+    route = lambda m: dict(km=9, turns=5, highway=.1, arterial=.5, minutes={k: m for k in cfg.SURVEY_TIMES})
+    users, surveys = [], []
+    for i in range(n_late + n_same):
+        late = i < n_late
+        users.append(dict(id=i, code=f"P{i}"))
+        surveys.append(dict(user=i, routes=[route(30), route(40), route(45)],
+                            answers={**ANSWERS, "late": 0 if late else 1, "stress": 5 if late else 2, "changed": 1}))
+    return users, surveys
+
+
+def test_survey_analysis(tmp_path):
+    from cogninav.survey import flat
+    from research.survey_stats import analyse, report
+    users, surveys = survey_rows(10, 5)
+    r = analyse(flat(users, surveys))
+    late, lasting, minutes, stress = r["tests"]
+    assert late["p"] == pytest.approx(2 / 2 ** 10) and late["discordant"] == [10, 0]
+    assert late["p_holm"] >= late["p"] and lasting["p"] == 1
+    assert (minutes["without"], minutes["with"]) == (40, pytest.approx(100 / 3)) and minutes["p"] < .05
+    assert stress["difference_ci"][0] == 3 and stress["p"] < .05
+    assert r["shares"]["Back to usual next day, of those"]["n"] == 10
+    report(users, surveys, tmp_path)
+    assert {f.name for f in tmp_path.iterdir()} == {"survey.json", "survey_table.tex", "fig_survey.pdf", "fig_survey.png"}
+    # unlisted routes have no known time; one answer must not crash; none writes nothing
+    surveys[0]["answers"]["usual"] = "other"
+    assert analyse(flat(users, surveys))["tests"][2]["n"] == 14
+    report(*survey_rows(1, 0), tmp_path / "one")
+    report([], [], tmp_path / "none")
+    assert not (tmp_path / "none").exists()
+
+
 def test_access_rules(client):
     c, h1, h2 = client, join(client), join(client)
     p = c.post("/api/plan", headers=h1, json=dict(origin=A, dest=B, hour=9)).json()
