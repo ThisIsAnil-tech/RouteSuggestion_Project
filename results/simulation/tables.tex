@@ -1,0 +1,26 @@
+% SIMULATED drivers. Say so wherever these numbers appear.
+\begin{table*}[t]\centering
+\caption{Top-1 agreement (\%) with 300 simulated drivers, 100 trips each, on real Bangalore route alternatives. Holm-corrected paired Wilcoxon tests.}\label{tab:sim}
+\begin{tabular}{lccccccc}\hline
+Method & All & Calm & Stressed & After drift & MRR & Updates & $p$ vs.\ full \\ \hline
+Fastest route & 60.2 & 62.2 & 49.9 & 59.6 & 0.775 & -- & $<$0.001 \\
+Online logit & 64.5 & 64.6 & 63.6 & 65.5 & 0.804 & -- & $<$0.001 \\
+Full system & 68.8 & 67.7 & 74.0 & 65.5 & 0.830 & 31 & -- \\
+No learning & 66.4 & 65.3 & 72.4 & 59.2 & 0.816 & 0 & $<$0.001 \\
+No cognitive layer & 68.2 & 68.1 & 69.4 & 65.0 & 0.827 & 37 & 0.002 \\
+No stress gate & 69.0 & 68.0 & 74.3 & 66.2 & 0.831 & 38 & 0.003 \\
+No drift detector & \textbf{69.5} & \textbf{68.5} & \textbf{74.5} & \textbf{67.4} & 0.834 & 84 & $<$0.001 \\
+\hline\end{tabular}\end{table*}
+
+\begin{table*}[t]\centering
+\caption{Same experiment with drivers whose response to context is 60\% weaker than in training.}\label{tab:shift}
+\begin{tabular}{lccccccc}\hline
+Method & All & Calm & Stressed & After drift & MRR & Updates & $p$ vs.\ full \\ \hline
+Fastest route & 62.1 & 63.1 & 56.9 & 61.3 & 0.787 & -- & $<$0.001 \\
+Online logit & 65.3 & 65.4 & 64.7 & \textbf{66.9} & 0.810 & -- & 0.016 \\
+Full system & 66.1 & 66.3 & 65.8 & 62.6 & 0.814 & 36 & -- \\
+No learning & 63.6 & 63.6 & 63.8 & 56.1 & 0.799 & 0 & $<$0.001 \\
+No cognitive layer & 66.6 & 66.5 & \textbf{67.7} & 62.9 & 0.818 & 43 & 0.009 \\
+No stress gate & 66.4 & 66.5 & 66.5 & 63.1 & 0.816 & 46 & 0.009 \\
+No drift detector & \textbf{66.9} & \textbf{67.1} & 66.5 & 64.1 & 0.819 & 83 & $<$0.001 \\
+\hline\end{tabular}\end{table*}

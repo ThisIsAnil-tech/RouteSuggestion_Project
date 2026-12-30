@@ -1,0 +1,161 @@
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from cogninav import config as cfg
+from cogninav.model import BaseModel, fuse
+from cogninav.results import sus_score
+from cogninav.routing import RoadMap, attributes
+from cogninav.server import create_app
+from cogninav.stress import assess
+from cogninav.user_model import learn, new_user, rank
+
+CTX = dict(vehicle="car", style="highway", urgency="normal", weather="clear", hour=18, weekend=False)
+A, B = (12.93358, 77.69216), (12.9763, 77.5929)
+
+
+@pytest.fixture(scope="session")
+def roads(): return RoadMap()
+
+
+@pytest.fixture(scope="session")
+def routes(roads): return roads.candidates(A, B, 18)
+
+
+@pytest.fixture(scope="session")
+def base(): return BaseModel.load()
+
+
+def test_routes_are_connected_and_distinct(roads, routes):
+    assert len(routes) == 3
+    for r in routes:
+        e = r["edges"]
+        assert (roads.dst[e[:-1]] == roads.src[e[1:]]).all()
+        assert abs(roads.length[e].sum() / 1000 - r["km"]) < 1e-6
+    assert routes[0]["minutes"] <= routes[1]["minutes"]
+
+
+@pytest.mark.parametrize("stressed", [False, True])
+def test_shapley_values_add_up(base, routes, stressed):
+    x, u = attributes(routes), new_user(base)
+    out = fuse(base, x, CTX, u["w_logits"], np.array(u["theta"]), stressed)
+    mean = fuse(base, np.repeat(x.mean(0)[None], 2, 0), CTX, u["w_logits"], np.array(u["theta"]), stressed)
+    np.testing.assert_allclose(out["contrib"].sum((1, 2)), out["S"] - mean["S"][0], atol=1e-9)
+
+
+def test_weights_normalised_and_stress_boost_bounded(base, routes):
+    u = new_user(base)
+    calm, tense = rank(base, u, routes, CTX, False)["w"], rank(base, u, routes, CTX, True)["w"]
+    assert calm[3] == 0 and calm.sum() == pytest.approx(1)
+    assert 0 < tense[3] <= cfg.STRESS_W4_MAX + 1e-9 and tense.sum() == pytest.approx(1)
+
+
+def test_stress_rule_and_window():
+    assert not assess([], 1000)["stressed"]
+    assert not assess([("reroute", 990)] * 2, 1000)["stressed"]
+    assert assess([("reroute", 990)] * 3, 1000)["stressed"]
+    assert not assess([("reroute", 100)] * 3, 1000)["stressed"]
+
+
+def test_repeated_rejection_recalibrates_but_stress_does_not(base, routes):
+    calm = tense = new_user(base)
+    for i in range(12):
+        r = rank(base, calm, routes, CTX, False)
+        calm, _ = learn(calm, r, float(r["order"][0] == 2), 2, False, i)
+        r = rank(base, tense, routes, CTX, True)
+        tense, action = learn(tense, r, 0.0, 2, True, i)
+        assert action == "suppressed_stress"
+    start = new_user(base)
+    assert calm["updates"] > 0
+    before = rank(base, start, routes, CTX, False)["p"][2]
+    assert rank(base, calm, routes, CTX, False)["p"][2] > before
+    for k in ("w_logits", "theta", "accepted", "offered", "last_accepted"):
+        assert tense[k] == start[k]
+
+
+def test_updates_are_rate_limited(base, routes):
+    u = new_user(base)
+    for i in range(80):
+        r = rank(base, u, routes, CTX, False)
+        u, _ = learn(u, r, 0.0, r["order"][-1], False, i, detector=False)
+    assert u["updates"] == cfg.MAX_UPDATES_PER_HOUR
+
+
+def test_sus():
+    assert sus_score([5, 1] * 5) == 100 and sus_score([3] * 10) == 50
+
+
+@pytest.fixture()
+def client(tmp_path):
+    with TestClient(create_app(tmp_path, "key")) as c:
+        c.dir = tmp_path
+        yield c
+
+
+def join(c, mode="study"):
+    r = c.post("/api/join", json=dict(mode=mode, consent=True, vehicle="car", style="fastest"))
+    return {"X-Token": r.json()["token"]}
+
+
+def do_trip(c, h, pick=0, reroutes=0, **finish):
+    p = c.post("/api/plan", headers=h, json=dict(origin=A, dest=B, hour=9)).json()
+    t = p["trip"]
+    assert c.post(f"/api/trips/{t}/start", headers=h, json=dict(route=p["routes"][pick]["id"])).status_code == 200
+    for _ in range(reroutes):
+        s = c.post(f"/api/trips/{t}/reroute", headers=h, json=dict(position=[12.95, 77.65], dest=B)).json()
+    f = c.post(f"/api/trips/{t}/finish", headers=h, json={"completed": True, "followed_share": 1, **finish}).json()
+    assert c.post(f"/api/trips/{t}/survey", headers=h, json=dict(trust=4, understood=5, fit=3)).status_code == 200
+    return p, f
+
+
+def test_full_study_flow(client):
+    c, h = client, join(client)
+    explained = [bool(do_trip(c, h)[0]["routes"][0].get("explanation")) for _ in range(4)]
+    assert sum(explained) == 2                                  # one full balanced block
+    s = c.get("/api/admin/summary", headers={"X-Admin-Key": "key"}).json()
+    assert [x["trips"] for x in s["cells"]] == [1, 1, 1, 1]
+    csv = c.get("/api/admin/trips.csv", headers={"X-Admin-Key": "key"}).text
+    assert len(csv.strip().splitlines()) == 5
+    dump = str(c.get("/api/me/export", headers=h).json())
+    assert "77.69216" not in dump and "77.5929" not in dump     # no coordinates are kept
+    assert c.delete("/api/me", headers=h).status_code == 200
+    assert c.get("/api/me", headers=h).status_code == 401
+    assert c.get("/api/admin/summary", headers={"X-Admin-Key": "key"}).json()["trips"] == 0
+
+
+def test_stressed_trip_is_not_learned_and_affects_next_plan(client):
+    c, h = client, join(client, "explore")
+    _, f = do_trip(c, h, reroutes=3, followed_share=0.4)
+    assert f["action"] == "suppressed_stress" and f["profile"]["stress"]["stressed"]
+    p, _ = do_trip(c, h)
+    assert "driving stress" in p["routes"][0]["explanation"]["text"]
+
+
+def test_access_rules(client):
+    c, h1, h2 = client, join(client), join(client)
+    p = c.post("/api/plan", headers=h1, json=dict(origin=A, dest=B, hour=9)).json()
+    assert c.post(f"/api/trips/{p['trip']}/start", headers=h2, json=dict(route=0)).status_code == 404
+    assert c.post(f"/api/trips/{p['trip']}/finish", headers=h1,
+                  json=dict(completed=True, followed_share=1)).status_code == 409
+    assert c.get("/api/admin/summary").status_code == 401
+    assert c.post("/api/join", json=dict(mode="study", vehicle="car", style="fastest")).status_code == 400
+    r = c.post("/api/plan", headers=h1, json=dict(origin=[28.6, 77.2], dest=B, hour=9))
+    assert r.status_code == 422 and "outside" in r.json()["detail"]
+
+
+def test_every_task_has_routes(client):
+    h = join(client, "explore")
+    for s in client.get("/api/config").json()["scenarios"]:
+        r = client.post("/api/plan", headers=h, json=dict(origin=s["from"][1:], dest=s["to"][1:], hour=s["hour"],
+                        weekend=s["weekend"], urgency=s["urgency"], weather=s["weather"], task=s["id"]))
+        assert r.status_code == 200 and len(r.json()["routes"]) == 3, s["id"]
+        print(s["id"], r.json()["routes"][0]["explanation"]["text"])
+
+
+def test_explanations_state_true_facts():
+    from cogninav.explain import _fact
+    r = [dict(minutes=m, km=k, turns=t, highway=.2, arterial=.2, delay_min=d)
+         for m, k, t, d in ((35, 16.4, 15, 9), (35, 16.7, 13, 9), (39, 16, 24, 14))]
+    assert _fact("simple", r[0], r) == "it has fewer turns (15) than the other routes on average"
+    assert _fact("simple", r[2], r) is None and _fact("speed", r[2], r) is None
+    assert _fact("speed", r[0], r).startswith("it is about 2 min quicker")
