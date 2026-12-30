@@ -123,7 +123,7 @@ What this supports, and what it does not:
 
 ## Data and privacy
 
-Stored under a random code: vehicle, stated preference, route features, choices, ratings, and a coarse device model (e.g. "Pixel 7", "iPhone") read from the browser. Not stored: names, IP addresses, the raw User-Agent string, coordinates, place names of free trips. The device model is disclosed on the join screen. Guided trips store only the task number. The survey stores the answers and the length, times, turns and road types of the routes shown, not road names. GPS fixes stay in the browser, except the current position sent when asking for a new route, which is used once and not saved. Participants can download or delete their data in the app.
+Stored under a random code: vehicle, stated preference, route features, choices, ratings, and a coarse device model (e.g. "Pixel 7", "iPhone") read from the browser. Not stored: names, IP addresses, the raw User-Agent string, coordinates, place names of free trips. The device model is disclosed on the join screen. Guided trips store only the task number. The survey stores the answers and the length, times, turns and road types of the routes shown, not road names. GPS fixes stay in the browser, except the current position sent when asking for a new route, which is used once and not saved. Participants can download their data in the app.
 
 If a friend's map background loads, their browser fetches it from OpenStreetMap, which sees their IP address and the area viewed. Without it, the app draws its own road map.
 

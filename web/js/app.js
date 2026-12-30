@@ -48,7 +48,7 @@ function join() {
       h('li', 'First, 8 short questions about one trip you really make. Then 12 short pretend trips on this map. About 25 to 35 minutes in total. No real driving.'),
       h('li', 'We save your answers, the routes you were shown and picked, how you follow them, your ratings, and your phone or computer model, under a random code. We do not ask for your name, and we do not store your IP address.'),
       h('li', 'Start and end points are used to find routes and are not saved. For your real trip, road names are not saved either.'),
-      h('li', 'Taking part is voluntary. You can stop at any time and delete everything under "My data".'),
+      h('li', 'Taking part is voluntary. You can stop at any time.'),
       h('li', 'Anonymous results may be published in a research paper.')),
     h('label.check', h('input', { type: 'checkbox', name: 'consent' }), h('span', 'I am 18 or older, I have read this, and I agree to take part.')));
   const form = h('form', { onsubmit: e => {
@@ -240,7 +240,7 @@ function susForm() {
   show(form);
 }
 function finished() {
-  show(h('h1', 'All done. Thank you!'), h('p', `Your answers are saved under code ${me.code}. Keep it if you may want your data removed later.`),
+  show(h('h1', 'All done. Thank you!'), h('p', `Your answers are saved under code ${me.code}.`),
     h('button.btn.main.wide', { onclick: profile }, 'See what it learned about you'));
 }
 
@@ -263,9 +263,7 @@ async function profile() {
       h('h2', 'Your data'),
       h('div.stack', h('button.btn.wide', { onclick: e => busy(e.target, async () => {
         const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(await api('me/export'), null, 1)], { type: 'application/json' })), download: `cogninav-${me.code}.json` });
-        a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }) }, 'Download my data'),
-        h('button.btn.danger.wide', { onclick: e => { if (confirm('Delete everything saved about you? This cannot be undone.'))
-          busy(e.target, async () => { await api('me', null, 'DELETE'); saved.token = null; me = null; join(); toast('Your data was deleted.'); }); } }, 'Delete my data')));
+        a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }) }, 'Download my data')));
   });
 }
 
