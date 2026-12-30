@@ -61,7 +61,7 @@ function join() {
     });
   }, onchange: () => { consent.hidden = picked(form, 'mode') !== 'study'; } },
     h('h1', 'Navigation that learns how you like to drive'),
-    h('p.muted', 'Compare real Bengaluru routes, pick the one you would take, and see how the suggestions adapt.'),
+    h('p.muted', `Compare real ${conf.lazy ? '' : 'Bengaluru '}routes, pick the one you would take, and see how the suggestions adapt.`),
     h('label.f', 'What would you like to do?'),
     radios('mode', [['study', 'Join the study', '8 questions, then 12 guided trips'], ['explore', 'Just try it', 'Any trip you like']], 'study', '.two'),
     h('label.f', 'What do you usually drive?'), radios('vehicle', VEHICLES, null, '.three'),
@@ -74,7 +74,7 @@ function home() {
   if (drive) return;
   nav(0); M.clear();
   if (!study()) return ownTrip();
-  if (me.survey_due && !skippedSurvey) return survey({ show, busy, tripEnds, vehicle: me.info.vehicle, started: () => nav(null),
+  if (me.survey_due && !skippedSurvey) return survey({ show, busy, tripEnds, vehicle: me.info.vehicle, lazy: conf.lazy, started: () => nav(null),
     skip: () => { skippedSurvey = true; home(); },
     done: async () => { me = await api('me'); home(); toast('Thank you. Now the 12 guided trips.'); } });
   const t = nextTask(), n = me.tasks_done.length;
@@ -98,7 +98,8 @@ function placeBox(label, pinText, onset) {
   input.oninput = () => {
     box.point = null; clearTimeout(timer);
     timer = setTimeout(async () => {
-      const mine = ++seq, hits = await api('places?q=' + encodeURIComponent(input.value)).catch(() => []);
+      const c = M.center(), near = `&near=${c.lat.toFixed(5)},${c.lng.toFixed(5)}`;
+      const mine = ++seq, hits = await api('places?q=' + encodeURIComponent(input.value) + near).catch(() => []);
       if (mine !== seq) return;
       list.replaceChildren(...hits.map(x => h('li', h('button', { type: 'button', onclick: () => box.set([x.lat, x.lon], x.name) },
         x.name, h('span.muted.small', '  ' + x.kind)))));
@@ -144,6 +145,7 @@ function ownTrip() {
 }
 
 async function plan(req, here) {
+  if (conf.lazy) toast('Finding routes. The first trip in a new area can take up to a minute.');
   const res = await api('plan', req), routes = res.routes;
   let sel = study() ? null : routes[0].id;     // no pre-selected route in the study: it would bias choices
   const draw = () => {

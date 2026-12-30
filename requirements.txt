@@ -3,3 +3,4 @@ scipy>=1.13
 fastapi>=0.115
 uvicorn>=0.30
 pymongo>=4.6          # only needed when MONGODB_URL is set
+pyarrow>=16           # only needed when LAZY_TILES=1 (build map tiles on demand)

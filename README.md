@@ -28,6 +28,21 @@ Send friends the `https://….trycloudflare.com` link. It works only while both 
 
 By default all data goes to `data/study.db` on your computer. **Back that file up.** Free cloud hosts often wipe local files on restart, which would delete your study.
 
+### Cover anywhere in India (lazy map tiles)
+
+By default the app routes on the committed Bengaluru pack. Set `LAZY_TILES=1` and it instead builds the map for each trip's area on demand from public Overture data, caching it, so it works **anywhere the data covers** without shipping a nationwide graph.
+
+```bash
+export LAZY_TILES=1
+python -m cogninav
+```
+
+- **First trip in a new area takes ~30-60 s** while its ~33 km tiles build; after that they are served from the cache instantly.
+- Tiles are cached in **MongoDB** when `MONGODB_URL` is set, otherwise in `data/tiles/`. Each tile is about 5 MB.
+- Needs `pyarrow` installed and outbound access to `overturemaps-us-west-2.s3.amazonaws.com`.
+- The map spans India; routing uses only the tiles a trip needs, so memory stays small (a few tiles at a time). The offline road-drawing fallback is off in this mode.
+- The 12 guided study trips are still the fixed Bengaluru scenarios; only the real-trip survey (and "Just try it") use the person's own area.
+
 ### Store in MongoDB instead
 
 Set `MONGODB_URL` (and optionally `MONGODB_DB`, default `cogninav`) and the server writes everything to MongoDB rather than SQLite. The researcher board and the analysis scripts work the same either way. Keep the URL out of git; pass it as an environment variable:

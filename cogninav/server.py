@@ -109,7 +109,19 @@ def create_app(data_dir=None, admin_key=None, mongo_url=None):
             kf.write_text(secrets.token_urlsafe(12))
             kf.chmod(0o600)
         admin_key = kf.read_text().strip()
-    roads, places, base = RoadMap(), Places(), BaseModel.load()
+    base = BaseModel.load()
+    lazy = os.environ.get("LAZY_TILES") == "1"
+    region = roads = places = roads_json = None
+    if lazy:
+        from .tiles import RegionProvider, TileCache
+        mdb = store.db if mongo_url else None
+        cache = TileCache(mongo_db=mdb, dirpath=None if mdb is not None else data_dir / "tiles")
+        region = RegionProvider(cache)
+        map_bbox = [68.0, 6.0, 98.0, 37.0]                 # India; routing is per-trip tiles
+    else:
+        roads, places = RoadMap(), Places()
+        roads_json = json.dumps(roads.main_roads(), separators=(",", ":"))
+        map_bbox = roads.bbox
     routing_slots = threading.BoundedSemaphore(4)
     learn_lock = threading.Lock()
 
@@ -150,9 +162,12 @@ def create_app(data_dir=None, admin_key=None, mongo_url=None):
             raise HTTPException(409, "This trip is not in the right state for that.")
         return t
 
-    def candidates(*a, **k):
+    def route_for(points):
+        return region.router_for(points) if lazy else roads
+
+    def candidates(rm, *a, **k):
         with routing_slots:
-            return roads.candidates(*a, **k)
+            return rm.candidates(*a, **k)
 
     def profile(u):
         m = u["model"]
@@ -172,17 +187,20 @@ def create_app(data_dir=None, admin_key=None, mongo_url=None):
 
     @app.get("/api/config")
     def get_config():
-        return {"bbox": roads.bbox, "scenarios": SCENARIOS}
+        return {"bbox": map_bbox, "lazy": lazy, "scenarios": SCENARIOS}
 
     @app.get("/api/places")
-    def get_places(q: str = ""):
+    def get_places(q: str = "", near: str | None = None):
+        if lazy:
+            if not near:
+                return []
+            lat, lon = (float(x) for x in near.split(",")[:2])
+            return region.places_near(lat, lon, q[:80])
         return places.search(q[:80])
-
-    roads_json = json.dumps(roads.main_roads(), separators=(",", ":"))
 
     @app.get("/api/roads")
     def get_roads():
-        return Response(roads_json, media_type="application/json",
+        return Response(roads_json or "[]", media_type="application/json",
                         headers={"Cache-Control": "public, max-age=86400"})
 
     @app.post("/api/join")
@@ -223,14 +241,16 @@ def create_app(data_dir=None, admin_key=None, mongo_url=None):
     def survey_routes(p: Ends, u: Respondent):
         """Routes for the person's real trip, in random order. Neither the two points nor
         any road names are stored."""
-        routes = candidates(p.origin, p.dest, cfg.SURVEY_TIMES["morning"], n=cfg.SURVEY_ROUTES)
+        rm = route_for([p.origin, p.dest])
+        routes = candidates(rm, p.origin, p.dest, cfg.SURVEY_TIMES["morning"], n=cfg.SURVEY_ROUTES)
         routes = [routes[i] for i in np.random.default_rng().permutation(len(routes))]
-        times = {k: roads.times(h) for k, h in cfg.SURVEY_TIMES.items()}
+        times = {k: rm.times(h) for k, h in cfg.SURVEY_TIMES.items()}
         saved = [{**{k: r[k] for k in real_trip.FEATURES},
                   "minutes": {k: float(t[r["edges"]].sum()) / 60 for k, t in times.items()}} for r in routes]
+        geoms = [rm.geometry(r["edges"]).tolist() for r in routes]
         if not store.open_survey(u["id"], saved):
             raise HTTPException(409, "You have already answered the survey.")
-        return {"routes": [{**s, "id": i, "via": r["via"], "line": roads.geometry(r["edges"]).tolist()}
+        return {"routes": [{**s, "id": i, "via": r["via"], "line": geoms[i]}
                            for i, (s, r) in enumerate(zip(saved, routes))]}
 
     @app.post("/api/survey")
@@ -251,7 +271,8 @@ def create_app(data_dir=None, admin_key=None, mongo_url=None):
             raise HTTPException(400, "Unknown task.")
         ctx = {**u["info"], "urgency": p.urgency, "weather": p.weather, "hour": p.hour,
                "weekend": p.weekend}
-        routes = candidates(p.origin, p.dest, p.hour, p.weekend, p.weather)
+        rm = route_for([p.origin, p.dest])
+        routes = candidates(rm, p.origin, p.dest, p.hour, p.weekend, p.weather)
         edges = [r.pop("edges") for r in routes]
         st = stress_now(u)
         stressed = st["stressed"]
@@ -282,7 +303,7 @@ def create_app(data_dir=None, admin_key=None, mongo_url=None):
         cards = []
         for i in shown:
             card = {**{k: routes[i][k] for k in ("minutes", "km", "turns", "highway", "arterial", "delay_min", "via")},
-                    "id": i, "line": roads.geometry(edges[i]).tolist()}
+                    "id": i, "line": rm.geometry(edges[i]).tolist()}
             if explained:
                 if ranking == "adaptive":
                     card["explanation"] = explain(i, routes, ranked, ctx, stressed, np.array(u["model"]["theta"]))
@@ -320,12 +341,13 @@ def create_app(data_dir=None, admin_key=None, mongo_url=None):
         st = record(u, t, r.kind)
         ctx = t["ctx"]
         try:
-            routes = candidates(r.position, r.dest, ctx["hour"], ctx["weekend"], ctx["weather"])
+            rm = route_for([r.position, r.dest])
+            routes = candidates(rm, r.position, r.dest, ctx["hour"], ctx["weekend"], ctx["weather"])
         except NoRoute:
             return {"stress": st, "routes": []}
         ranked = rank(base, u["model"], routes, ctx, st["stressed"], attribution=False)
         order = ranked["order"] if t["ranking"] == "adaptive" else range(len(routes))
-        return {"stress": st, "routes": [{"line": roads.geometry(routes[i]["edges"]).tolist(),
+        return {"stress": st, "routes": [{"line": rm.geometry(routes[i]["edges"]).tolist(),
                                           "minutes": routes[i]["minutes"]} for i in order]}
 
     @app.post("/api/trips/{tid}/finish")

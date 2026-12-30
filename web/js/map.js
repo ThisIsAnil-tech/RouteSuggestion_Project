@@ -2,9 +2,10 @@
 let map, layers = [], tap, fallback = false;
 
 export function initMap([w, s, e, n]) {
-  map = L.map('map', { preferCanvas: true, zoomControl: false }).setView([12.95, 77.65], 12);
+  map = L.map('map', { preferCanvas: true, zoomControl: false });
   L.control.zoom({ position: 'topright' }).addTo(map);
-  map.setMaxBounds(L.latLngBounds([s, w], [n, e]).pad(0.3));
+  const bounds = L.latLngBounds([s, w], [n, e]);
+  map.fitBounds(bounds); map.setMaxBounds(bounds.pad(0.3));
   map.attributionControl.setPrefix(false);
   const credit = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, Overture Maps Foundation';
   const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: credit }).addTo(map);
@@ -35,4 +36,5 @@ export function line(pts, chosen, onclick) {
   return l;
 }
 export const fit = pts => map.fitBounds(L.latLngBounds(pts), { padding: [36, 36] });
+export const center = () => map.getCenter();
 export const follow = p => { if (!map.getBounds().pad(-.2).contains(p)) map.panTo(p); };

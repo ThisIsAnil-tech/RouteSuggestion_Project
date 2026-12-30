@@ -23,7 +23,7 @@ function labelPoints(routes) {
 }
 
 /** Questions 1-3 and 4-5 are about the real trip; 6-8 are what-ifs on the same routes, in the same order. */
-export function survey({ show, busy, tripEnds, vehicle, started, skip, done }) {
+export function survey({ show, busy, tripEnds, vehicle, lazy, started, skip, done }) {
   const a = {};
   let ends, routes, spots;
   const head = (n, part) => h('p.muted.small', `Question${typeof n === 'string' ? 's' : ''} ${n} of 8. ${part}`);
@@ -73,6 +73,7 @@ export function survey({ show, busy, tripEnds, vehicle, started, skip, done }) {
     () => (!from.point || !to.point) && 'Choose both places from the list or the map.',
     async form => {
       a.vehicle = picked(form, 'vehicle'); ends = [from.point, to.point];
+      if (lazy) toast('Finding routes. The first trip in a new area can take up to a minute.');
       ({ routes } = await api('survey/routes', { origin: ends[0], dest: ends[1] }));
       spots = labelPoints(routes); started(); usual();
     });

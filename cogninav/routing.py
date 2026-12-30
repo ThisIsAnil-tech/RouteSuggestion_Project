@@ -23,7 +23,17 @@ def peak_level(hour, weekend=False):
 
 class RoadMap:
     def __init__(self, path=DATA / "map.npz"):
-        z = np.load(path)
+        self._build(np.load(path))
+
+    @classmethod
+    def from_arrays(cls, arrays):
+        """Build a router from an in-memory pack (same keys as map.npz), so a region
+        assembled from several lazy tiles reuses all of the routing logic below."""
+        self = cls.__new__(cls)
+        self._build(arrays)
+        return self
+
+    def _build(self, z):
         self.node = z["node"] / 1e5                       # lon, lat
         self.names = z["names"]
         classes = [str(c) for c in z["classes"]]
