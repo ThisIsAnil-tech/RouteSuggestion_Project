@@ -224,6 +224,35 @@ def test_survey_analysis(tmp_path):
     assert not (tmp_path / "none").exists()
 
 
+UA_PIXEL = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36"
+UA_IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_5 like Mac OS X) AppleWebKit/605.1.15 Version/16.5 Mobile/15E Safari/604.1"
+UA_WIN = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
+
+
+def test_device_parsing():
+    from cogninav.device import device_counts, parse_device
+    assert parse_device(UA_PIXEL) == {"model": "Pixel 7", "type": "phone"}
+    assert parse_device(UA_IPHONE) == {"model": "iPhone", "type": "phone"}
+    assert parse_device(UA_WIN) == {"model": "Windows PC", "type": "desktop"}
+    assert parse_device("Mozilla/5.0 (Linux; Android 10; K) Mobile") == {"model": "Android device", "type": "phone"}
+    assert parse_device("")["type"] == "other" and parse_device(None)["model"] == "Other"
+    c = device_counts([{"device": parse_device(UA_PIXEL)}, {"device": parse_device(UA_PIXEL)},
+                       {"device": parse_device(UA_IPHONE)}, {"device": None}, {}])
+    assert c["n"] == 3 and c["models"] == [("Pixel 7", 2), ("iPhone", 1)]
+    assert dict(c["types"]) == {"phone": 3}
+
+
+def test_device_is_captured_and_disclosed(client):
+    c = client
+    h = {"X-Token": c.post("/api/join", json=dict(mode="explore", vehicle="car", style="fastest"),
+                           headers={"User-Agent": UA_PIXEL}).json()["token"]}
+    assert c.get("/api/me/export", headers=h).json()["device"] == {"model": "Pixel 7", "type": "phone"}
+    s = c.get("/api/admin/summary", headers={"X-Admin-Key": "key"}).json()
+    assert s["devices"]["models"] == [["Pixel 7", 1]]
+    c.delete("/api/me", headers=h)
+    assert c.get("/api/admin/summary", headers={"X-Admin-Key": "key"}).json()["devices"]["n"] == 0
+
+
 def test_access_rules(client):
     c, h1, h2 = client, join(client), join(client)
     p = c.post("/api/plan", headers=h1, json=dict(origin=A, dest=B, hour=9)).json()

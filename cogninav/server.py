@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel as Schema, Field
 
 from . import config as cfg, survey as real_trip
+from .device import device_counts, parse_device
 from .explain import explain, explain_fastest
 from .model import STYLES, URGENCY, VEHICLES, WEATHER, BaseModel
 from .results import flat_trips, summary
@@ -93,9 +94,14 @@ class Prefs(Schema):
     style: Style
 
 
-def create_app(data_dir=None, admin_key=None):
+def create_app(data_dir=None, admin_key=None, mongo_url=None):
     data_dir = Path(data_dir or os.environ.get("COGNINAV_DATA", ROOT / "data"))
-    store = Store(data_dir / "study.db")
+    mongo_url = mongo_url or os.environ.get("MONGODB_URL")
+    if mongo_url:
+        from .mongo_store import MongoStore
+        store = MongoStore(mongo_url, os.environ.get("MONGODB_DB", "cogninav"))
+    else:
+        store = Store(data_dir / "study.db")
     admin_key = admin_key or os.environ.get("ADMIN_KEY")
     if not admin_key:
         kf = data_dir / "admin_key.txt"
@@ -180,10 +186,11 @@ def create_app(data_dir=None, admin_key=None):
                         headers={"Cache-Control": "public, max-age=86400"})
 
     @app.post("/api/join")
-    def join(j: Join):
+    def join(j: Join, user_agent: Annotated[str | None, Header()] = None):
         if j.mode == "study" and not j.consent:
             raise HTTPException(400, "Consent is needed to take part in the study.")
-        token, code = store.add_user(j.mode, {"vehicle": j.vehicle, "style": j.style}, new_user(base))
+        token, code = store.add_user(j.mode, {"vehicle": j.vehicle, "style": j.style},
+                                     new_user(base), parse_device(user_agent))
         return {"token": token, "code": code}
 
     @app.get("/api/me")
@@ -359,7 +366,8 @@ def create_app(data_dir=None, admin_key=None):
     @app.get("/api/admin/summary", dependencies=[Depends(admin)])
     def admin_summary():
         users = store.users()
-        return {**summary(users, store.trips()), "survey": real_trip.summary(users, store.surveys())}
+        return {**summary(users, store.trips()), "survey": real_trip.summary(users, store.surveys()),
+                "devices": device_counts(users)}
 
     @app.get("/api/admin/{name}.csv", dependencies=[Depends(admin)])
     def admin_csv(name: Literal["trips", "participants", "survey"]):

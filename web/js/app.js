@@ -46,7 +46,7 @@ function join() {
   const consent = h('div.note', h('strong', 'Before you take part'),
     h('ul',
       h('li', 'First, 8 short questions about one trip you really make. Then 12 short pretend trips on this map. About 25 to 35 minutes in total. No real driving.'),
-      h('li', 'We save your answers, the routes you were shown and picked, how you follow them, and your ratings, under a random code. We do not ask for your name.'),
+      h('li', 'We save your answers, the routes you were shown and picked, how you follow them, your ratings, and your phone or computer model, under a random code. We do not ask for your name, and we do not store your IP address.'),
       h('li', 'Start and end points are used to find routes and are not saved. For your real trip, road names are not saved either.'),
       h('li', 'Taking part is voluntary. You can stop at any time and delete everything under "My data".'),
       h('li', 'Anonymous results may be published in a research paper.')),

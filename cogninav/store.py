@@ -9,7 +9,7 @@ from pathlib import Path
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, token TEXT UNIQUE, code TEXT UNIQUE,
-  mode TEXT, created REAL, info TEXT, model TEXT, blocks TEXT DEFAULT '[]', sus TEXT);
+  mode TEXT, created REAL, info TEXT, model TEXT, blocks TEXT DEFAULT '[]', sus TEXT, device TEXT);
 CREATE TABLE IF NOT EXISTS trips(id INTEGER PRIMARY KEY, user INTEGER REFERENCES users(id) ON DELETE CASCADE,
   created REAL, status TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS events(user INTEGER REFERENCES users(id) ON DELETE CASCADE,
@@ -32,6 +32,9 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.lock = threading.RLock()
         self.db.executescript("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON;" + SCHEMA)
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(users)")}
+        if "device" not in cols:
+            self.db.execute("ALTER TABLE users ADD COLUMN device TEXT")
 
     def run(self, sql, *args):
         with self.lock, self.db:
@@ -41,13 +44,14 @@ class Store:
         with self.lock:
             return self.db.execute(sql, args).fetchall()
 
-    def add_user(self, mode, info, model):
+    def add_user(self, mode, info, model, device=None):
         token = secrets.token_urlsafe(24)
         while True:
             code = "P" + "".join(secrets.choice("23456789ABCDEFGHJKMNPQRSTVWXYZ") for _ in range(5))
             try:
-                self.run("INSERT INTO users(token,code,mode,created,info,model) VALUES(?,?,?,?,?,?)",
-                         _hash(token), code, mode, time.time(), json.dumps(info), json.dumps(model))
+                self.run("INSERT INTO users(token,code,mode,created,info,model,device) VALUES(?,?,?,?,?,?,?)",
+                         _hash(token), code, mode, time.time(), json.dumps(info), json.dumps(model),
+                         json.dumps(device) if device else None)
                 return token, code
             except sqlite3.IntegrityError:
                 continue
@@ -63,7 +67,8 @@ class Store:
     def _user(r):
         return dict(id=r["id"], code=r["code"], mode=r["mode"], created=r["created"],
                     info=json.loads(r["info"]), model=json.loads(r["model"]),
-                    blocks=json.loads(r["blocks"]), sus=json.loads(r["sus"]) if r["sus"] else None)
+                    blocks=json.loads(r["blocks"]), sus=json.loads(r["sus"]) if r["sus"] else None,
+                    device=json.loads(r["device"]) if r["device"] else None)
 
     def users(self):
         return [self._user(r) for r in self.rows("SELECT * FROM users ORDER BY id")]

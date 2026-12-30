@@ -29,7 +29,7 @@ async function load() {
     const s = await (await get('summary')).json();
     sessionStorage.setItem('adminKey', key);
     const label = c => `${c.ranking === 'fastest' ? 'Fastest first' : 'Adaptive'}, ${c.explained ? 'explained' : 'no explanation'}`;
-    const v = s.survey;
+    const v = s.survey, dev = s.devices;
     $('#out').replaceChildren(
       h('div.tiles', tile('Joined', s.participants), tile('Took a trip', s.active), tile('Finished trips', s.trips),
         tile('Trips with stress', s.stressed_trips), tile(`Usability (SUS, n=${s.sus_n})`, s.sus_mean == null ? 'n/a' : s.sus_mean.toFixed(1))),
@@ -48,6 +48,9 @@ async function load() {
         tile('Usual route not listed', v.not_listed)),
       h('h2', 'Why they take their usual route'), bars(Object.entries(REASONS).map(([k, name]) => ({ name, value: v.reasons[k] })), { full: 1, format: pct }))
         : h('p', 'No completed surveys yet. It is the first step of the study.'),
+      dev.n ? h('div', h('h2', 'Devices'), h('p.muted.small', `Phone or computer model, from the browser. Known for ${dev.n} of ${s.participants + s.explorers} people.`),
+        bars(dev.models.map(([name, c]) => ({ name, value: c })), { format: String }),
+        h('p.muted.small', dev.types.map(([t, c]) => `${c} ${t}`).join(', '))) : null,
       h('h2', 'Download'), h('div.links', h('button.btn', { onclick: () => save('trips.csv') }, 'Trips (CSV)'),
         h('button.btn', { onclick: () => save('participants.csv') }, 'Participants (CSV)'), h('button.btn', { onclick: () => save('survey.csv') }, 'Survey (CSV)'), h('button.btn', { onclick: load }, 'Refresh')));
   } catch (e) { sessionStorage.removeItem('adminKey'); login(); toast(e.message); }

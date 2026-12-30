@@ -26,7 +26,16 @@ cloudflared tunnel --url http://localhost:8000
 
 Send friends the `https://….trycloudflare.com` link. It works only while both terminals are open, and the link changes each time. Returning friends lose their place if the link changes, so ask them to finish in one sitting.
 
-All data goes to `data/study.db` on your computer. **Back that file up.** Free cloud hosts often wipe local files on restart, which would delete your study.
+By default all data goes to `data/study.db` on your computer. **Back that file up.** Free cloud hosts often wipe local files on restart, which would delete your study.
+
+### Store in MongoDB instead
+
+Set `MONGODB_URL` (and optionally `MONGODB_DB`, default `cogninav`) and the server writes everything to MongoDB rather than SQLite. The researcher board and the analysis scripts work the same either way. Keep the URL out of git; pass it as an environment variable:
+
+```bash
+export MONGODB_URL='mongodb+srv://...'
+python -m cogninav
+```
 
 ## What friends do
 
@@ -114,7 +123,7 @@ What this supports, and what it does not:
 
 ## Data and privacy
 
-Stored under a random code: vehicle, stated preference, route features, choices, ratings. Not stored: names, IP addresses, coordinates, place names of free trips. Guided trips store only the task number. The survey stores the answers and the length, times, turns and road types of the routes shown, not road names. GPS fixes stay in the browser, except the current position sent when asking for a new route, which is used once and not saved. Participants can download or delete their data in the app.
+Stored under a random code: vehicle, stated preference, route features, choices, ratings, and a coarse device model (e.g. "Pixel 7", "iPhone") read from the browser. Not stored: names, IP addresses, the raw User-Agent string, coordinates, place names of free trips. The device model is disclosed on the join screen. Guided trips store only the task number. The survey stores the answers and the length, times, turns and road types of the routes shown, not road names. GPS fixes stay in the browser, except the current position sent when asking for a new route, which is used once and not saved. Participants can download or delete their data in the app.
 
 If a friend's map background loads, their browser fetches it from OpenStreetMap, which sees their IP address and the area viewed. Without it, the app draws its own road map.
 
