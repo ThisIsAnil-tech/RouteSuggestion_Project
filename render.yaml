@@ -1,0 +1,18 @@
+# One-click deploy on https://render.com (New + → Blueprint → pick this repo).
+# Set ADMIN_KEY and MONGODB_URL in the dashboard when prompted; they are never committed.
+services:
+  - type: web
+    name: cogninav
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m cogninav --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: MONGODB_DB
+        value: cogninav
+      - key: ADMIN_KEY
+        sync: false          # you type a secret key in the dashboard
+      - key: MONGODB_URL
+        sync: false          # you paste your Atlas URL in the dashboard

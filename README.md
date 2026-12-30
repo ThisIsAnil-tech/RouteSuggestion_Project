@@ -37,6 +37,29 @@ export MONGODB_URL='mongodb+srv://...'
 python -m cogninav
 ```
 
+## Deploy it online
+
+The survey and study data live in MongoDB (set `MONGODB_URL`), so any host works even if its disk is wiped on restart. The app needs no build step.
+
+Set two environment variables on the host:
+
+| Variable | Value |
+|---|---|
+| `MONGODB_URL` | your Atlas connection string (keep it secret) |
+| `ADMIN_KEY` | a researcher-page password you choose, so it stays the same across restarts |
+
+Start command, for any host that provides a `$PORT`:
+
+```bash
+python -m cogninav --host 0.0.0.0 --port $PORT
+```
+
+**Render** (free, gives an HTTPS link): New → Blueprint, pick this repo; `render.yaml` fills in the build and start commands and prompts for `ADMIN_KEY` and `MONGODB_URL`. **Railway / Heroku-style hosts** use the `Procfile` instead. Either way, open your `https://…` link for the app and `…/admin` for the results.
+
+In **MongoDB Atlas → Network Access**, add `0.0.0.0/0` (allow from anywhere): cloud hosts use changing IPs, so a single-IP allowlist will time out.
+
+No HTTPS link, just your own computer? Keep `python -m cogninav` running and expose it with a Cloudflare quick tunnel (above). HTTPS is needed for the device and location features to work in the browser.
+
 ## What friends do
 
 - **Join the study:** 8 questions about one trip they really make (described below), then 12 guided trips, a 3-question rating after each, then the 10-question System Usability Scale.
